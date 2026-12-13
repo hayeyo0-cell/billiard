@@ -1,0 +1,407 @@
+// 당구 동호회 대회 앱 — Firebase Firestore + GitHub Pages
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import { getFirestore, doc, onSnapshot, setDoc, updateDoc, runTransaction, collection, query, orderBy, limit, getDocs, deleteField } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const LS = { get(k) { try { return localStorage.getItem(k) } catch (e) { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch (e) { } } };
+const pad = n => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) };
+const f3 = x => x.toFixed(3);
+const GL = i => String.fromCharCode(65 + i) + '조';
+const key = (a, b) => a < b ? a + '_' + b : b + '_' + a;
+const bkey = (r, i) => 'r' + r + 'i' + i;
+
+function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600) }
+
+/* ---------- Firebase ---------- */
+const CFG = window.FIREBASE_CONFIG || {};
+const noConfig = !CFG.apiKey || String(CFG.apiKey).startsWith('여기에');
+let db = null, metaRef = null;
+if (!noConfig) { db = getFirestore(initializeApp(CFG)); metaRef = doc(db, 'meta', 'current') }
+
+let meta;              // undefined = 불러오는 중
+let cupId = null, S = null, unsubCup = null;
+let pastData = null, pastList = null, loadErr = '';
+let D = null;          // 화면에 보이는 대회 (현재 또는 지난 대회)
+const TABS = ['league', 'rank', 'bracket', 'setup', 'past'];
+let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'league';
+let me = LS.get('bt-me') || '';
+
+const isAdmin = () => !!(meta && meta.pinHash && LS.get('bt-admin') === meta.pinHash);
+const ro = () => !!pastData;
+const cupRef = () => doc(db, 'cups', cupId);
+const onErr = e => { loadErr = (e && (e.code || e.message)) || '알 수 없는 오류'; render() };
+
+if (db) {
+  onSnapshot(metaRef, snap => {
+    meta = snap.exists() ? snap.data() : {};
+    const id = meta.cupId || null;
+    if (id !== cupId) {
+      cupId = id; S = null; if (unsubCup) unsubCup(); unsubCup = null;
+      if (id) unsubCup = onSnapshot(doc(db, 'cups', id), s => { S = s.exists() ? s.data() : null; render() }, onErr);
+    }
+    render();
+  }, onErr);
+}
+
+async function upd(obj, msg) {
+  try { await updateDoc(cupRef(), obj); if (msg) toast(msg); return true }
+  catch (e) { toast('저장하지 못했어요: ' + (e.code || e.message)); return false }
+}
+async function sha(t) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('billiard-cup:' + t));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+
+/* ---------- 계산 ---------- */
+const P = id => (D && D.players || []).find(p => p.id === id) || { name: '?', hc: 0 };
+const nm = id => id ? esc(P(id).name) : '<span class="wait">대기</span>';
+const G = () => (D && D.groups || []).map(g => g.m || []);
+function sizes(n, gc) {
+  if (gc > 0) { gc = Math.min(gc, Math.max(1, Math.floor(n / 2))); const b = Math.floor(n / gc), r = n % gc; return Array.from({ length: gc }, (_, i) => b + (i >= gc - r ? 1 : 0)) }
+  const g = Math.floor(n / 3), r = n % 3; if (g < 1) return [n];
+  const s = Array(g).fill(3); for (let k = 0; k < r; k++) s[g - 1 - (k % g)]++; return s;
+}
+function formGroups(players, gc) {
+  const list = players.map(p => p.id);
+  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1));[list[i], list[j]] = [list[j], list[i]] }
+  const out = []; let at = 0;
+  for (const n of sizes(list.length, gc)) { out.push({ m: list.slice(at, at + n) }); at += n }
+  return out;
+}
+const pairs = g => { const o = []; for (let i = 0; i < g.length; i++)for (let j = i + 1; j < g.length; j++)o.push([g[i], g[j]]); return o };
+function gStats(g) {
+  const L = D.L || {};
+  return g.map(id => {
+    let w = 0, gp = 0, pts = 0, inn = 0, hr = 0;
+    for (const o of g) {
+      if (o === id) continue; const r = L[key(id, o)]; if (!r || !r.w) continue;
+      gp++; if (r.w === id) w++; pts += r.a === id ? r.sa : r.sb; inn += r.inn; hr = Math.max(hr, (r.a === id ? r.ha : r.hb) || 0);
+    }
+    return { id, w, gp, pts, inn, hr, avg: inn ? pts / inn : 0 };
+  }).sort((x, y) => y.w - x.w || y.avg - x.avg);
+}
+const leftCount = () => G().reduce((n, g) => n + pairs(g).filter(([a, b]) => !((D.L || {})[key(a, b)] || {}).w).length, 0);
+function qualify() {
+  const firsts = [], rest = [];
+  G().forEach((g, gi) => gStats(g).forEach((s, k) => { s.g = gi; (k === 0 ? firsts : rest).push(s) }));
+  const byAvg = (x, y) => y.avg - x.avg; firsts.sort(byAvg); rest.sort(byAvg);
+  const B = D.size || 8; let q;
+  if (firsts.length >= B) q = firsts.slice(0, B);
+  else q = [...firsts, ...rest.slice(0, B - firsts.length)];
+  return { q, rest, wild: Math.max(0, B - firsts.length) };
+}
+function autoW(a, b, sa, sb) {
+  const ha = P(a).hc, hb = P(b).hc;
+  if (ha && hb) { const ra = sa >= ha, rb = sb >= hb; if (ra && !rb) return a; if (rb && !ra) return b; const x = sa / ha, y = sb / hb; return x > y ? a : y > x ? b : null }
+  return sa > sb ? a : sb > sa ? b : null;
+}
+const ORD = { 8: [[0, 7], [3, 4], [1, 6], [2, 5]], 4: [[0, 3], [1, 2]] };
+const RN = () => D.br.size === 8 ? ['8강', '4강', '결승'] : ['4강', '결승'];
+function part(r, i) {
+  if (r === 0) { const p = ORD[D.br.size][i]; return [D.br.seeds[p[0]] || null, D.br.seeds[p[1]] || null] }
+  return [win(r - 1, 2 * i), win(r - 1, 2 * i + 1)];
+}
+function win(r, i) {
+  const res = (D.br.res || {})[bkey(r, i)]; const [a, b] = part(r, i);
+  if (res && a && b && res.a === a && res.b === b && (res.w === a || res.w === b)) return res.w;
+  return null;
+}
+function podium() {
+  if (!D.br) return null; const R = RN().length, c = win(R - 1, 0); if (!c) return null;
+  const [a, b] = part(R - 1, 0);
+  const th = R > 1 ? [0, 1].map(i => { const [x, y] = part(R - 2, i), w = win(R - 2, i); return w ? (w === x ? y : x) : null }).filter(Boolean) : [];
+  return { c, ru: c === a ? b : a, th };
+}
+
+/* ---------- 화면 ---------- */
+function mCard(a, b, res, attrs, mine) {
+  let mid = '<span class="todo">입력하기</span>', ca = '', cb = '', xa = '', xb = '';
+  if (!attrs) mid = '<span class="wait">대기</span>';
+  if (res && res.w) {
+    const f = res.a === a, sa = f ? res.sa : res.sb, sb = f ? res.sb : res.sa, ha = (f ? res.ha : res.hb) || 0, hb = (f ? res.hb : res.ha) || 0;
+    mid = sa + ' : ' + sb + '<span class="inn">' + res.inn + '이닝</span>'; ca = res.w === a ? 'w' : 'l'; cb = res.w === b ? 'w' : 'l';
+    xa = '<span class="inn">하이런 ' + ha + ' · ' + f3(sa / res.inn) + '</span>'; xb = '<span class="inn">하이런 ' + hb + ' · ' + f3(sb / res.inn) + '</span>';
+  }
+  return '<button type="button" class="m' + (mine ? ' mine' : '') + '" ' + (attrs || 'disabled') + '><span class="' + ca + '">' + nm(a) + xa + '</span><span class="sc">' + mid + '</span><span class="r ' + cb + '">' + nm(b) + xb + '</span></button>';
+}
+function vLeague() {
+  if (!G().length) return '<p class="empty">아직 조 편성 전이에요.' + (isAdmin() && !ro() ? '<br>참가자 탭에서 조 개수를 고르면 추첨돼요.' : '') + '</p>';
+  const left = leftCount();
+  let h = '<label class="f" for="fMe">내 이름 (내 경기를 표시해요)</label><select id="fMe" class="t"><option value="">선택 안 함</option>' +
+    D.players.map(p => '<option value="' + esc(p.id) + '"' + (me === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' +
+    '<p class="note">' + (left ? '남은 경기 ' + left + '개' : '조별리그가 모두 끝났어요') + (ro() ? '' : ' · 경기를 끝낸 사람이 직접 눌러서 기록을 넣어요') + '</p>';
+  const order = G().map((g, gi) => gi).sort((x, y) => (G()[y].includes(me) ? 1 : 0) - (G()[x].includes(me) ? 1 : 0));
+  h += order.map(gi => {
+    const g = G()[gi], mineG = g.includes(me);
+    return '<div class="card' + (mineG ? ' mine' : '') + '"><div class="gh"><b>' + GL(gi) + '</b><span>' + g.length + '명 · ' + pairs(g).length + '경기</span></div>' +
+      '<div class="chips">' + g.map(id => '<span class="chip' + (id === me ? ' me' : '') + '">' + esc(P(id).name) + (P(id).hc ? ' (' + P(id).hc + ')' : '') + '</span>').join('') + '</div>' +
+      pairs(g).map(([a, b]) => mCard(a, b, (D.L || {})[key(a, b)], ro() ? '' : 'data-act="openL" data-a="' + esc(a) + '" data-b="' + esc(b) + '"', a === me || b === me)).join('') + '</div>';
+  }).join('');
+  return h;
+}
+function vRank() {
+  if (!G().length) return '<p class="empty">조 편성 후에 순위가 나와요.</p>';
+  const { q, rest, wild } = qualify(), qs = new Set(q.map(s => s.id)), left = leftCount(), adm = isAdmin() && !ro();
+  let h = (left ? '<p class="note">아직 ' + left + '경기가 남아 순위가 바뀔 수 있어요.</p>' : '') +
+    (adm ? '<div class="row"><button class="btn' + (D.size === 4 ? ' pri' : '') + '" data-act="size" data-v="4">4강</button><button class="btn' + (D.size === 8 ? ' pri' : '') + '" data-act="size" data-v="8">8강</button></div>' : '') +
+    '<p class="note">' + D.size + '강 토너먼트 · 각 조 1위 진출' + (wild ? ', 나머지 ' + wild + '자리는 에버리지 순' : '') + '</p>';
+  h += G().map((g, gi) => '<div class="card"><div class="gh"><b>' + GL(gi) + '</b><span>승패 · 에버리지</span></div>' + gStats(g).map((s, k) =>
+    '<div class="rk' + (qs.has(s.id) ? ' q' : '') + '"><span class="n">' + (k + 1) + '</span><span>' + esc(P(s.id).name) + (qs.has(s.id) ? ' <span class="tag">진출</span>' : '') +
+    '<span class="inn">' + s.inn + '이닝 · ' + s.pts + '점 · 하이런 ' + s.hr + '</span></span><span class="num">' + s.w + '승 ' + (s.gp - s.w) + '패</span><span class="num">' + f3(s.avg) + '</span></div>').join('') + '</div>').join('');
+  if (wild > 0) {
+    h += '<h2>에버리지 순위 (조 1위 제외)</h2><div class="card">';
+    rest.forEach((s, k) => {
+      if (k === wild) h += '<div class="cut"><span>진출 마감</span></div>';
+      h += '<div class="rk' + (k < wild ? ' q' : '') + '"><span class="n">' + (k + 1) + '</span><span>' + esc(P(s.id).name) + ' <span class="note">' + GL(s.g) + '</span></span><span class="num">' + s.inn + '이닝/' + s.pts + '점</span><span class="num">' + f3(s.avg) + '</span></div>';
+    });
+    h += '</div>';
+  }
+  if (adm) h += '<div class="row"><button class="btn pri" data-act="makeBr">' + (D.br ? '토너먼트 대진 다시 추첨' : '토너먼트 대진 추첨 (무작위)') + '</button></div>';
+  return h;
+}
+function vBracket() {
+  if (!D.br) return '<p class="empty">조별리그가 끝나면 운영자가 대진을 추첨해요.</p>';
+  const pd = podium(); let h = '';
+  if (pd) h += '<div class="champ"><small>우승</small><b>' + nm(pd.c) + '</b><p>준우승 ' + nm(pd.ru) + (pd.th.length ? ' · 공동 3위 ' + pd.th.map(nm).join(', ') : '') + '</p></div>';
+  RN().forEach((rn, r) => {
+    h += '<h2>' + rn + '</h2><div class="card">';
+    for (let i = 0; i < D.br.size / 2 ** (r + 1); i++) {
+      const [a, b] = part(r, i);
+      h += mCard(a, b, (a && b) ? (D.br.res || {})[bkey(r, i)] : null, (a && b && !ro()) ? 'data-act="openB" data-r="' + r + '" data-i="' + i + '"' : '', a === me || b === me);
+    }
+    h += '</div>';
+  });
+  h += '<div class="row"><button class="btn pri" data-act="copy">카톡용 결과 복사</button></div><div id="copyBox"></div>';
+  return h;
+}
+function vSetup() {
+  if (!isAdmin() || ro()) {
+    return '<h2>참가자 ' + D.players.length + '명</h2><div class="card">' + (D.players.length ? D.players.map(p => '<div class="rk" style="grid-template-columns:minmax(0,1fr) auto"><span>' + esc(p.name) + '</span><span class="num">핸디 ' + (p.hc || '-') + '</span></div>').join('') : '<p class="empty">아직 참가자가 없어요</p>') + '</div>' +
+      (ro() ? '' : '<p class="note">참가자와 조 편성은 운영자만 바꿀 수 있어요.</p>');
+  }
+  const n = D.players.length, s = sizes(n, D.gcount || 0), cnt = {}; s.forEach(x => cnt[x] = (cnt[x] || 0) + 1);
+  const desc = n < 3 ? '3명 이상 넣어 주세요' : n + '명 → ' + Object.keys(cnt).sort().map(k => k + '명 ' + cnt[k] + '개조').join(' / ');
+  const gc = Math.max(G().length, s.length, 1);
+  let h = '<label class="f" for="fT">대회 이름</label><input class="t" id="fT" value="' + esc(D.title) + '" placeholder="예: 12월 정기대회">' +
+    '<label class="f" for="fD">날짜</label><input class="t" id="fD" type="date" value="' + esc(D.date) + '">' +
+    '<label class="f" for="fP">참가자 (한 줄에 한 명, 이름 뒤에 핸디)</label><textarea id="fP" placeholder="김민수 30&#10;이정훈 28">' + esc(D.players.map(p => p.name + (p.hc ? ' ' + p.hc : '')).join('\n')) + '</textarea>' +
+    '<p class="note">' + desc + '</p><div class="row"><button class="btn" data-act="savePlayers">참가자 저장</button></div>' +
+    '<h2>조 편성</h2><label class="f" for="fG">조 개수 (고르면 바로 무작위 추첨)</label><select id="fG" class="t">' +
+    '<option value=""' + (G().length ? '' : ' selected') + '>조 개수를 고르세요</option><option value="0"' + (G().length && !D.gcount ? ' selected' : '') + '>자동 (3명씩, 남는 인원은 4명 조)</option>' +
+    Array.from({ length: 7 }, (_, i) => i + 2).map(k => '<option value="' + k + '"' + (G().length && D.gcount === k ? ' selected' : '') + '>' + k + '개조</option>').join('') + '</select>' +
+    (G().length ? '<div class="row"><button class="btn" data-act="redraw">같은 조 개수로 다시 추첨</button></div>' : '');
+  if (n) {
+    h += '<h2>직접 편성</h2><p class="note">추첨한 뒤에 몇 명만 옮길 때 써요.</p><div class="card">' + D.players.map(p => {
+      const cur = G().findIndex(g => g.includes(p.id));
+      return '<div class="rk" style="grid-template-columns:minmax(0,1fr) 120px"><span>' + esc(p.name) + '</span><select class="t mg" data-id="' + esc(p.id) + '" aria-label="' + esc(p.name) + ' 조"><option value="-1">미배정</option>' +
+        Array.from({ length: gc }, (_, i) => '<option value="' + i + '"' + (cur === i ? ' selected' : '') + '>' + GL(i) + '</option>').join('') + '</select></div>';
+    }).join('') + '</div><div class="row"><button class="btn pri" data-act="manual">직접 편성 저장</button></div>';
+  }
+  h += '<h2>새 대회</h2><p class="note">지금 대회는 지난 대회에 그대로 남아요. 참가자 명단은 복사해서 시작해요.</p><div class="row"><button class="btn warn" data-act="newCup">새 대회 만들기</button></div>';
+  return h;
+}
+function vPast() {
+  if (!pastList) { loadPast(); return '<p class="empty">불러오는 중…</p>' }
+  if (!pastList.length) return '<p class="empty">아직 대회 기록이 없어요.</p>';
+  return '<p class="note">누르면 그 대회의 순위와 토너먼트를 볼 수 있어요.</p>' + pastList.map((c, i) => {
+    D = c.data; const pd = podium(); D = pastData || S;
+    return '<button type="button" class="past" data-act="openPast" data-i="' + i + '"><span><b>' + esc(c.data.title || '대회') + '</b><span class="inn">' + esc(c.data.date) + ' · ' + (c.data.players || []).length + '명' + (c.id === cupId ? ' · 진행 중' : '') + '</span></span><span class="num">' + (pd ? '우승 ' + esc((c.data.players.find(p => p.id === pd.c) || {}).name) : '') + '</span></button>';
+  }).join('');
+}
+async function loadPast() {
+  try { const snap = await getDocs(query(collection(db, 'cups'), orderBy('date', 'desc'), limit(20))); pastList = snap.docs.map(d => ({ id: d.id, data: d.data() })) }
+  catch (e) { pastList = []; toast('지난 대회를 불러오지 못했어요') }
+  if (tab === 'past') render();
+}
+function vFirst() {
+  return '<div class="card"><h2 style="margin-top:0">처음 설정</h2><p class="note">운영자 PIN(숫자 4자리 이상)을 정해 주세요. 조 추첨, 대진 추첨, 기록 수정에 써요.</p>' +
+    '<input class="t" id="fPin" type="password" inputmode="numeric" placeholder="운영자 PIN"><div class="row"><button class="btn pri" data-act="firstPin">PIN 저장</button></div></div>';
+}
+
+function render() {
+  D = pastData || S;
+  const keep = {};
+  if (tab === 'setup') { ['fT', 'fD', 'fP'].forEach(id => { const el = $('#' + id); if (el && el.dataset.dirty) keep[id] = el.value }); document.querySelectorAll('.mg[data-dirty]').forEach(el => keep['mg:' + el.dataset.id] = el.value) }
+  const adm = isAdmin();
+  $('#mode').textContent = adm ? '운영자 켜짐' : '운영자'; $('#mode').classList.toggle('on', adm);
+  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + tab));
+  $('#ttl').textContent = D ? (D.title || '당구 대회') : '당구 대회';
+  $('#sub').textContent = D ? [D.date, (D.players || []).length + '명 참가', pastData ? '지난 대회' : '실시간'].filter(Boolean).join(' · ') : (meta === undefined && !noConfig && !loadErr ? '불러오는 중…' : '');
+  let h;
+  if (noConfig) h = '<div class="card"><h2 style="margin-top:0">Firebase 설정이 필요해요</h2><p class="note">index.html 아래쪽 FIREBASE_CONFIG에 Firebase 웹 앱 설정값을 넣어 주세요.</p></div>';
+  else if (loadErr) h = '<div class="card"><h2 style="margin-top:0">불러오지 못했어요</h2><p class="note">오류: ' + esc(loadErr) + '</p><p class="note">Firestore 보안 규칙이 적용됐는지 확인해 주세요.</p></div>';
+  else if (meta === undefined) h = '<p class="empty">불러오는 중…</p>';
+  else if (!meta.pinHash) h = vFirst();
+  else if (tab === 'past') h = vPast();
+  else if (!D) h = adm ? '<div class="card"><h2 style="margin-top:0">진행 중인 대회가 없어요</h2><div class="row"><button class="btn pri" data-act="newCup">대회 만들기</button></div></div>' : '<p class="empty">진행 중인 대회가 없어요.<br>운영자가 대회를 만들면 여기에 나와요.</p>';
+  else h = { league: vLeague, rank: vRank, bracket: vBracket, setup: vSetup }[tab]();
+  if (pastData && tab !== 'past') h = '<div class="banner"><span>지난 대회를 보는 중이에요</span><button class="btn" data-act="closePast">진행 중인 대회로</button></div>' + h;
+  $('#view').innerHTML = h;
+  for (const k in keep) {
+    if (k.startsWith('mg:')) { const el = document.querySelector('.mg[data-id="' + CSS.escape(k.slice(3)) + '"]'); if (el) { el.value = keep[k]; el.dataset.dirty = '1' } }
+    else { const el = $('#' + k); if (el) { el.value = keep[k]; el.dataset.dirty = '1' } }
+  }
+}
+
+/* ---------- 입력창 ---------- */
+let ctx = null;
+const num = (id, lab, v, min, dis) => '<div><label for="' + id + '">' + lab + '</label><input id="' + id + '" type="number" inputmode="numeric" min="' + min + '" value="' + v + '"' + (dis ? ' disabled' : '') + '></div>';
+function openSheet(c) {
+  ctx = c; const ex = c.k === 'L' ? (S.L || {})[key(c.a, c.b)] : ((S.br && S.br.res) || {})[bkey(c.r, c.i)];
+  let sa = '', sb = '', inn = '', ha = '', hb = ''; c.w = null; c.manual = false;
+  const has = !!(ex && ex.w && ((ex.a === c.a && ex.b === c.b) || (ex.a === c.b && ex.b === c.a)));
+  if (has) { const f = ex.a === c.a; sa = f ? ex.sa : ex.sb; sb = f ? ex.sb : ex.sa; ha = (f ? ex.ha : ex.hb) ?? ''; hb = (f ? ex.hb : ex.ha) ?? ''; inn = ex.inn; c.w = ex.w; c.manual = true }
+  const lock = has && !isAdmin(); c.lock = lock; c.has = has;
+  const A = P(c.a), B = P(c.b);
+  $('#sheet').innerHTML = '<div class="sbox" role="dialog" aria-label="기록 입력"><h3>' + (c.k === 'L' ? '조별리그' : RN()[c.r]) + (lock ? ' 기록' : ' 기록 입력') + '</h3>' +
+    '<div class="sg"><div class="pn">' + esc(A.name) + (A.hc ? ' <small>핸디 ' + A.hc + '</small>' : '') + '</div><div class="pn">' + esc(B.name) + (B.hc ? ' <small>핸디 ' + B.hc + '</small>' : '') + '</div>' +
+    num('sA', '득점', sa, 0, lock) + num('sB', '득점', sb, 0, lock) + num('hA', '하이런', ha, 0, lock) + num('hB', '하이런', hb, 0, lock) + '</div>' +
+    '<div class="sg" style="margin-top:10px">' + num('sI', '이닝 (공통)', inn, 1, lock) + '<div></div></div>' +
+    (lock ? '<p class="note">이미 입력된 기록이에요. 잘못됐으면 운영자에게 수정을 부탁하세요.</p><div class="row"><button class="btn" style="flex:1" data-s="close">닫기</button></div></div>' :
+      '<p class="note">승자 (점수를 넣으면 자동 선택, 눌러서 바꿀 수 있어요)</p><div class="wsel"><button type="button" data-w="a">' + esc(A.name) + '</button><button type="button" data-w="b">' + esc(B.name) + '</button></div>' +
+      '<div class="row"><button class="btn pri" style="flex:1" data-s="ok">저장</button><button class="btn" data-s="close">닫기</button>' + (has ? '<button class="btn warn" data-s="del">기록 지우기</button>' : '') + '</div></div>');
+  $('#sheet').hidden = false; paintW();
+}
+function paintW() { document.querySelectorAll('.wsel button').forEach(b => b.classList.toggle('on', ctx.w === (b.dataset.w === 'a' ? ctx.a : ctx.b))) }
+function closeSheet() { $('#sheet').hidden = true; $('#sheet').innerHTML = ''; const c = ctx; ctx = null; return c }
+function ask(msg, ok) {
+  ctx = { k: 'Q', ok };
+  $('#sheet').innerHTML = '<div class="sbox" role="dialog" aria-label="확인"><h3>' + esc(msg) + '</h3><div class="row"><button class="btn pri" style="flex:1" data-s="yes">진행</button><button class="btn" data-s="close">취소</button></div></div>';
+  $('#sheet').hidden = false;
+}
+function askPin() {
+  ctx = { k: 'PIN' };
+  $('#sheet').innerHTML = '<div class="sbox" role="dialog" aria-label="운영자"><h3>운영자 PIN 입력</h3><input class="t" id="sPin" type="password" inputmode="numeric" placeholder="PIN"><div class="row"><button class="btn pri" style="flex:1" data-s="pin">확인</button><button class="btn" data-s="close">닫기</button></div></div>';
+  $('#sheet').hidden = false; setTimeout(() => { const i = $('#sPin'); if (i) i.focus() }, 50);
+}
+$('#sheet').addEventListener('input', () => {
+  if (!ctx || ctx.k === 'Q' || ctx.k === 'PIN' || ctx.manual || ctx.lock) return;
+  if ($('#sA').value !== '' && $('#sB').value !== '') { ctx.w = autoW(ctx.a, ctx.b, +$('#sA').value, +$('#sB').value); paintW() }
+});
+$('#sheet').addEventListener('click', async e => {
+  if (e.target.id === 'sheet') return closeSheet();
+  const w = e.target.closest('[data-w]'); if (w) { ctx.w = w.dataset.w === 'a' ? ctx.a : ctx.b; ctx.manual = true; paintW(); return }
+  const s = e.target.closest('[data-s]'); if (!s) return;
+  const t = s.dataset.s;
+  if (t === 'close') return closeSheet();
+  if (ctx.k === 'Q') { const c = closeSheet(); if (t === 'yes') c.ok(); return }
+  if (ctx.k === 'PIN') {
+    const h = await sha($('#sPin').value.trim());
+    if (h === meta.pinHash) { LS.set('bt-admin', h); closeSheet(); toast('운영자 모드가 켜졌어요'); render() } else toast('PIN이 맞지 않아요');
+    return;
+  }
+  const path = ctx.k === 'L' ? 'L.' + key(ctx.a, ctx.b) : 'br.res.' + bkey(ctx.r, ctx.i);
+  if (t === 'del') { closeSheet(); upd({ [path]: deleteField() }, '기록을 지웠어요'); return }
+  const sa = $('#sA').value, sb = $('#sB').value, inn = $('#sI').value;
+  if (sa === '' || sb === '') return toast('두 사람 득점을 넣어 주세요');
+  if (!(+inn > 0)) return toast('이닝을 넣어 주세요');
+  if (!ctx.w) return toast('승자를 골라 주세요');
+  const ha = +$('#hA').value || 0, hb = +$('#hB').value || 0;
+  if (ha > +sa || hb > +sb) return toast('하이런이 득점보다 클 수 없어요');
+  const c = closeSheet(), rec = { a: c.a, b: c.b, sa: +sa, sb: +sb, ha, hb, inn: +inn, w: c.w, at: Date.now() };
+  try {
+    const ref = cupRef();
+    await runTransaction(db, async tx => {
+      const d = (await tx.get(ref)).data() || {};
+      const ex = c.k === 'L' ? (d.L || {})[key(c.a, c.b)] : ((d.br && d.br.res) || {})[bkey(c.r, c.i)];
+      if (ex && ex.w && !isAdmin()) throw new Error('exists');
+      tx.update(ref, { [path]: rec });
+    });
+    toast('저장했어요');
+  } catch (err) { toast(err.message === 'exists' ? '그 사이 다른 사람이 먼저 입력했어요' : '저장하지 못했어요: ' + (err.code || err.message)) }
+});
+
+/* ---------- 버튼 ---------- */
+function readForm() {
+  const old = Object.fromEntries(S.players.map(p => [p.name, p.id])); let mx = S.players.reduce((m, p) => Math.max(m, +String(p.id).slice(1) || 0), 0);
+  const seen = {};
+  const players = $('#fP').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const t = l.split(/[\s,]+/); let hc = 0; if (t.length > 1 && /^\d+$/.test(t[t.length - 1])) hc = +t.pop(); return { name: t.join(' '), hc };
+  }).filter(p => p.name && !seen[p.name] && (seen[p.name] = 1)).map(p => ({ id: old[p.name] || 'p' + (++mx), ...p }));
+  const ids = new Set(players.map(p => p.id));
+  const groups = (S.groups || []).map(g => ({ m: (g.m || []).filter(id => ids.has(id)) })).filter(g => g.m.length);
+  return { title: $('#fT').value.trim(), date: $('#fD').value || today(), players, groups };
+}
+function draw(gc) {
+  const u = readForm();
+  if (u.players.length < 3) { toast('참가자를 3명 이상 넣어 주세요'); return render() }
+  const go = async () => { u.gcount = gc; u.groups = formGroups(u.players, gc); u.L = {}; u.br = null; if (await upd(u, '조를 무작위로 추첨했어요')) { location.hash = 'league' } };
+  if (Object.keys(S.L || {}).length || S.br) ask('조를 새로 뽑으면 입력한 경기 기록이 모두 지워져요. 진행할까요?', go); else go();
+}
+const act = {
+  openL(d) { if (!ro() && S) openSheet({ k: 'L', a: d.a, b: d.b }) },
+  openB(d) { if (ro() || !S) return; const [a, b] = part(+d.r, +d.i); openSheet({ k: 'B', r: +d.r, i: +d.i, a, b }) },
+  savePlayers() { upd(readForm(), '참가자를 저장했어요') },
+  redraw() { draw(S.gcount || 0) },
+  manual() {
+    const n = Math.max(G().length, sizes(S.players.length, S.gcount || 0).length, 1), gs = Array.from({ length: n }, () => []); let un = 0;
+    document.querySelectorAll('.mg').forEach(sel => { const v = +sel.value; if (v < 0) un++; else gs[v].push(sel.dataset.id) });
+    if (un) return toast('조가 정해지지 않은 사람이 ' + un + '명 있어요');
+    const ne = gs.filter(g => g.length); if (ne.some(g => g.length < 2)) return toast('한 조에 2명 이상 있어야 해요');
+    upd({ groups: ne.map(m => ({ m })) }, '직접 편성을 저장했어요').then(ok => { if (ok) location.hash = 'league' });
+  },
+  size(d) { upd({ size: +d.v }) },
+  makeBr() {
+    if (S.players.length < S.size) return toast('참가자가 ' + S.size + '명보다 적어요');
+    const go = () => {
+      const sd = qualify().q.map(s => s.id);
+      for (let i = sd.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1));[sd[i], sd[j]] = [sd[j], sd[i]] }
+      upd({ br: { size: S.size, seeds: sd, res: {} } }, '대진을 추첨했어요').then(ok => { if (ok) location.hash = 'bracket' });
+    };
+    const left = leftCount(), had = S.br && Object.keys(S.br.res || {}).length;
+    if (left || had) ask((left ? '조별리그가 ' + left + '경기 남았어요. ' : '') + (had ? '기존 토너먼트 기록은 지워져요. ' : '') + '대진을 추첨할까요?', go); else go();
+  },
+  newCup() {
+    const go = async () => {
+      const d = new Date(), id = today() + '-' + Math.random().toString(36).slice(2, 6);
+      try {
+        await setDoc(doc(db, 'cups', id), { title: (d.getMonth() + 1) + '월 정기대회', date: today(), size: S ? S.size : 8, gcount: 0, players: S ? S.players : [], groups: [], L: {}, br: null, createdAt: Date.now() });
+        await setDoc(metaRef, { cupId: id }, { merge: true }); pastList = null; pastData = null; toast('새 대회를 만들었어요'); location.hash = 'setup';
+      } catch (e) { toast('만들지 못했어요: ' + (e.code || e.message)) }
+    };
+    if (S) ask('새 대회를 만들까요? 지금 대회는 지난 대회에 남아요.', go); else go();
+  },
+  async firstPin() {
+    const v = $('#fPin').value.trim(); if (v.length < 4) return toast('4자리 이상으로 정해 주세요');
+    const h = await sha(v);
+    try { await setDoc(metaRef, { pinHash: h }, { merge: true }); LS.set('bt-admin', h); toast('PIN을 저장했어요'); location.hash = 'setup' } catch (e) { toast('저장하지 못했어요: ' + (e.code || e.message)) }
+  },
+  openPast(d) { const c = pastList[+d.i]; pastData = c.id === cupId ? null : c.data; location.hash = 'rank'; render() },
+  closePast() { pastData = null; render() },
+  copy() {
+    const t = resultText(), done = () => toast('복사했어요. 카톡방에 붙여넣기 하세요');
+    const fb = () => { $('#copyBox').innerHTML = '<textarea readonly style="min-height:180px">' + esc(t) + '</textarea><p class="note">길게 눌러 전체 선택 후 복사하세요.</p>'; const x = $('#copyBox textarea'); x.focus(); x.select() };
+    try { navigator.clipboard.writeText(t).then(done, fb) } catch (e) { fb() }
+  }
+};
+function resultText() {
+  const L = ['[' + (D.title || '당구 대회') + '] ' + D.date], pd = podium();
+  if (pd) { L.push('우승 ' + P(pd.c).name + ' / 준우승 ' + P(pd.ru).name); if (pd.th.length) L.push('공동 3위 ' + pd.th.map(id => P(id).name).join(', ')) }
+  if (D.br) RN().forEach((rn, r) => {
+    L.push(''); L.push('< ' + rn + ' >');
+    for (let i = 0; i < D.br.size / 2 ** (r + 1); i++) {
+      const [a, b] = part(r, i), res = (D.br.res || {})[bkey(r, i)]; if (!a || !b) continue;
+      if (res && res.w && res.a === a) L.push(P(a).name + ' ' + res.sa + ' : ' + res.sb + ' ' + P(b).name + ' (' + res.inn + '이닝, 하이런 ' + (res.ha || 0) + '/' + (res.hb || 0) + ')');
+      else L.push(P(a).name + ' vs ' + P(b).name);
+    }
+  });
+  L.push(''); L.push('< 조별리그 >');
+  G().forEach((g, gi) => L.push(GL(gi) + ': ' + gStats(g).map((s, k) => (k + 1) + '.' + P(s.id).name + ' ' + s.w + '승 ' + s.inn + '이닝/' + s.pts + '점/HR' + s.hr + ' (' + f3(s.avg) + ')').join(', ')));
+  return L.join('\n');
+}
+
+$('#view').addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && act[b.dataset.act]) act[b.dataset.act](b.dataset, b) });
+$('#view').addEventListener('input', e => { if (e.target.matches('#fT,#fD,#fP')) e.target.dataset.dirty = '1' });
+$('#view').addEventListener('change', e => {
+  if (e.target.id === 'fMe') { me = e.target.value; LS.set('bt-me', me); render() }
+  else if (e.target.id === 'fG') { if (e.target.value !== '') draw(+e.target.value) }
+  else if (e.target.classList.contains('mg')) e.target.dataset.dirty = '1';
+});
+$('#mode').addEventListener('click', () => {
+  if (!meta || !meta.pinHash) return;
+  if (isAdmin()) ask('운영자 모드를 끌까요?', () => { LS.set('bt-admin', ''); render() }); else askPin();
+});
+addEventListener('hashchange', () => { const h = location.hash.slice(1); if (TABS.includes(h)) { tab = h; render(); scrollTo(0, 0) } });
+render();
