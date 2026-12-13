@@ -1,6 +1,6 @@
 // 당구 동호회 대회 앱 — Firebase Firestore + GitHub Pages
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getFirestore, doc, onSnapshot, setDoc, updateDoc, runTransaction, collection, query, orderBy, limit, getDocs, deleteField } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFirestore, doc, onSnapshot, setDoc, updateDoc, runTransaction, collection, query, orderBy, limit, getDocs, deleteField, deleteDoc } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -205,9 +205,10 @@ function vSetup() {
 function vPast() {
   if (!pastList) { loadPast(); return '<p class="empty">불러오는 중…</p>' }
   if (!pastList.length) return '<p class="empty">아직 대회 기록이 없어요.</p>';
-  return '<p class="note">누르면 그 대회의 순위와 토너먼트를 볼 수 있어요.</p>' + pastList.map((c, i) => {
+  const adm = isAdmin();
+  return '<p class="note">누르면 그 대회의 순위와 토너먼트를 볼 수 있어요.' + (adm ? ' 운영자는 삭제할 수 있어요.' : '') + '</p>' + pastList.map((c, i) => {
     D = c.data; const pd = podium(); D = pastData || S;
-    return '<button type="button" class="past" data-act="openPast" data-i="' + i + '"><span><b>' + esc(c.data.title || '대회') + '</b><span class="inn">' + esc(c.data.date) + ' · ' + (c.data.players || []).length + '명' + (c.id === cupId ? ' · 진행 중' : '') + '</span></span><span class="num">' + (pd ? '우승 ' + esc((c.data.players.find(p => p.id === pd.c) || {}).name) : '') + '</span></button>';
+    return '<div class="pastrow"><button type="button" class="past" data-act="openPast" data-i="' + i + '"><span><b>' + esc(c.data.title || '대회') + '</b><span class="inn">' + esc(c.data.date) + ' · ' + (c.data.players || []).length + '명' + (c.id === cupId ? ' · 진행 중' : '') + '</span></span><span class="num">' + (pd ? '우승 ' + esc((c.data.players.find(p => p.id === pd.c) || {}).name) : '') + '</span></button>' + (adm ? '<button type="button" class="btn warn" data-act="delPast" data-i="' + i + '">삭제</button>' : '') + '</div>';
   }).join('');
 }
 async function loadPast() {
@@ -370,6 +371,18 @@ const act = {
   },
   openPast(d) { const c = pastList[+d.i]; pastData = c.id === cupId ? null : c.data; location.hash = 'rank'; render() },
   closePast() { pastData = null; render() },
+  delPast(d) {
+    if (!isAdmin()) return; const c = pastList[+d.i]; if (!c) return;
+    const live = c.id === cupId;
+    ask('"' + (c.data.title || '대회') + ' (' + c.data.date + ')"' + (live ? ' (진행 중인 대회)' : '') + '를 삭제할까요? 되돌릴 수 없어요.', async () => {
+      try {
+        await deleteDoc(doc(db, 'cups', c.id));
+        if (live) await setDoc(metaRef, { cupId: null }, { merge: true });
+        if (pastData === c.data) pastData = null;
+        pastList = pastList.filter(x => x.id !== c.id); toast('삭제했어요'); render();
+      } catch (e) { toast('삭제하지 못했어요: ' + (e.code || e.message)) }
+    });
+  },
   copy() {
     const t = resultText(), done = () => toast('복사했어요. 카톡방에 붙여넣기 하세요');
     const fb = () => { $('#copyBox').innerHTML = '<textarea readonly style="min-height:180px">' + esc(t) + '</textarea><p class="note">길게 눌러 전체 선택 후 복사하세요.</p>'; const x = $('#copyBox textarea'); x.focus(); x.select() };

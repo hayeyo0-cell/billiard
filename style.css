@@ -59,6 +59,7 @@ textarea{min-height:240px;line-height:1.6}
 .champ small{opacity:.8}.champ b{display:block;font-size:34px;line-height:1.1;margin:4px 0}
 .champ p{margin:6px 0 0;font-size:14px;opacity:.9}
 .empty{text-align:center;padding:30px 10px;color:var(--mute)}
+.pastrow{display:flex;gap:8px;align-items:stretch;margin-bottom:8px}.pastrow .past{margin:0;flex:1}
 .past{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px}
 
 .sheet{position:fixed;inset:0;background:#0007;z-index:20;display:flex;align-items:flex-end;justify-content:center}
