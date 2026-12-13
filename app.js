@@ -221,6 +221,7 @@ function vSetup() {
   h += '<h2>회원 관리</h2><p class="note">새 회원을 추가하면 위 명단에 체크된 상태로 들어가요.</p>' +
     '<div class="row"><input class="t" id="fNew" data-k="fNew" placeholder="이름" style="flex:2 1 120px"><input class="t" id="fNewHc" data-k="fNewHc" type="number" inputmode="numeric" placeholder="핸디" style="flex:1 1 70px"><button class="btn" data-act="addMember">회원 추가</button></div>' +
     '<div class="row"><select class="t" id="fDel" style="flex:2 1 160px"><option value="">삭제할 회원 선택</option>' + sortP(members).map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join('') + '</select><button class="btn warn" data-act="delMember">회원 삭제</button></div>' +
+    '<h2>운영자 PIN</h2><p class="note">PIN을 바꾸면 다른 폰에 켜져 있던 운영자 모드는 꺼져요. 새 PIN으로 다시 들어가면 돼요.</p><div class="row"><button class="btn" data-act="changePin">PIN 바꾸기</button></div>' +
     '<h2>새 대회</h2><p class="note">지금 대회는 지난 대회에 그대로 남아요. 참가자 체크는 지금 대회 그대로 시작해요.</p><div class="row"><button class="btn warn" data-act="newCup">새 대회 만들기</button></div>';
   return h;
 }
@@ -295,13 +296,22 @@ function ask(msg, ok) {
   $('#sheet').innerHTML = '<div class="sbox" role="dialog" aria-label="확인"><h3>' + esc(msg) + '</h3><div class="row"><button class="btn pri" style="flex:1" data-s="yes">진행</button><button class="btn" data-s="close">취소</button></div></div>';
   $('#sheet').hidden = false;
 }
+function askChangePin() {
+  ctx = { k: 'CPIN' };
+  $('#sheet').innerHTML = '<div class="sbox" role="dialog" aria-label="PIN 바꾸기"><h3>운영자 PIN 바꾸기</h3>' +
+    '<label class="f" for="cOld">지금 PIN</label><input class="t" id="cOld" type="password" inputmode="numeric">' +
+    '<label class="f" for="cNew">새 PIN (4자리 이상)</label><input class="t" id="cNew" type="password" inputmode="numeric">' +
+    '<label class="f" for="cNew2">새 PIN 한 번 더</label><input class="t" id="cNew2" type="password" inputmode="numeric">' +
+    '<div class="row"><button class="btn pri" style="flex:1" data-s="cpin">바꾸기</button><button class="btn" data-s="close">닫기</button></div></div>';
+  $('#sheet').hidden = false;
+}
 function askPin() {
   ctx = { k: 'PIN' };
   $('#sheet').innerHTML = '<div class="sbox" role="dialog" aria-label="운영자"><h3>운영자 PIN 입력</h3><input class="t" id="sPin" type="password" inputmode="numeric" placeholder="PIN"><div class="row"><button class="btn pri" style="flex:1" data-s="pin">확인</button><button class="btn" data-s="close">닫기</button></div></div>';
   $('#sheet').hidden = false; setTimeout(() => { const i = $('#sPin'); if (i) i.focus() }, 50);
 }
 $('#sheet').addEventListener('input', () => {
-  if (!ctx || ctx.k === 'Q' || ctx.k === 'PIN' || ctx.manual || ctx.lock) return;
+  if (!ctx || ctx.k === 'Q' || ctx.k === 'PIN' || ctx.k === 'CPIN' || ctx.manual || ctx.lock) return;
   if ($('#sA').value !== '' && $('#sB').value !== '') { ctx.w = autoW(ctx.a, ctx.b, +$('#sA').value, +$('#sB').value); paintW() }
 });
 $('#sheet').addEventListener('click', async e => {
@@ -314,6 +324,15 @@ $('#sheet').addEventListener('click', async e => {
   if (ctx.k === 'PIN') {
     const h = await sha($('#sPin').value.trim());
     if (h === meta.pinHash) { LS.set('bt-admin', h); closeSheet(); toast('운영자 모드가 켜졌어요'); render() } else toast('PIN이 맞지 않아요');
+    return;
+  }
+  if (ctx.k === 'CPIN') {
+    const o = $('#cOld').value.trim(), n1 = $('#cNew').value.trim(), n2 = $('#cNew2').value.trim();
+    if (await sha(o) !== meta.pinHash) return toast('지금 PIN이 맞지 않아요');
+    if (n1.length < 4) return toast('새 PIN은 4자리 이상으로 정해 주세요');
+    if (n1 !== n2) return toast('새 PIN 두 개가 서로 달라요');
+    const h = await sha(n1);
+    try { await setDoc(metaRef, { pinHash: h }, { merge: true }); LS.set('bt-admin', h); closeSheet(); toast('PIN을 바꿨어요') } catch (err) { toast('바꾸지 못했어요: ' + (err.code || err.message)) }
     return;
   }
   const path = ctx.k === 'L' ? 'L.' + key(ctx.a, ctx.b) : 'br.res.' + bkey(ctx.r, ctx.i);
@@ -363,6 +382,7 @@ const act = {
   openL(d) { if (!ro() && S) openSheet({ k: 'L', a: d.a, b: d.b }) },
   openB(d) { if (ro() || !S) return; const [a, b] = part(+d.r, +d.i); openSheet({ k: 'B', r: +d.r, i: +d.i, a, b }) },
   savePlayers() { saveForm(readForm(), {}, '참가자와 핸디를 저장했어요') },
+  changePin() { if (isAdmin()) askChangePin() },
   sort(d) { LS.set('bt-sort', d.v); render() },
   selAll() { document.querySelectorAll('.pc').forEach(c => { c.checked = true; c.dataset.dirty = '1' }); cntSel() },
   selNone() { document.querySelectorAll('.pc').forEach(c => { c.checked = false; c.dataset.dirty = '1' }); cntSel() },
