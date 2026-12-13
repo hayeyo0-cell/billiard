@@ -76,3 +76,14 @@ textarea{min-height:240px;line-height:1.6}
 .wsel button.on{background:var(--red);border-color:var(--red);color:#fff}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#111d;color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;opacity:0;transition:.25s;z-index:30;pointer-events:none;max-width:90vw;text-align:center}
 .toast.on{opacity:1;transform:translateX(-50%)}
+
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{min-height:40px;padding:0 14px;border:0;background:var(--card);font-size:14px}
+.seg button.on{background:var(--cloth);color:#fff;font-weight:700}
+.btn.sm{min-height:40px;padding:0 12px;font-size:14px}
+.prow{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding:4px 0}
+.prow:first-child{border-top:0}
+.prow label{display:flex;align-items:center;gap:10px;flex:1;min-height:44px;cursor:pointer}
+.prow input[type=checkbox]{width:22px;height:22px;accent-color:var(--cloth);flex:none}
+.phw{font-size:13px;color:var(--mute);white-space:nowrap}
+.ph{width:64px;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);text-align:center;margin-left:4px}

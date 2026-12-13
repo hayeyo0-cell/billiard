@@ -33,7 +33,19 @@ const ro = () => !!pastData;
 const cupRef = () => doc(db, 'cups', cupId);
 const onErr = e => { loadErr = (e && (e.code || e.message)) || '알 수 없는 오류'; render() };
 
+const DEFAULT_MEMBERS = [['김태복', 20], ['권재림', 20], ['김준우', 20], ['정재석', 20], ['김수원', 20], ['김진동', 20], ['김병수', 17], ['김종오', 16], ['윤태호', 16], ['전성욱', 17], ['조부행', 19], ['성창훈', 20], ['황상호', 17], ['정연문', 16], ['이기환', 16], ['이은석', 20]].map(([name, hc], i) => ({ id: 'm' + (i + 1), name, hc }));
+let roster = null, rosterRef = null;
+const justAdded = new Set();
+const sortMode = () => LS.get('bt-sort') === 'name' ? 'name' : 'hc';
+const sortP = list => [...(list || [])].sort((a, b) => sortMode() === 'name' ? a.name.localeCompare(b.name, 'ko') : ((b.hc || 0) - (a.hc || 0)) || a.name.localeCompare(b.name, 'ko'));
+const sortBar = () => '<div class="seg"><button type="button" class="' + (sortMode() === 'hc' ? 'on' : '') + '" data-act="sort" data-v="hc">핸디순</button><button type="button" class="' + (sortMode() === 'name' ? 'on' : '') + '" data-act="sort" data-v="name">가나다순</button></div>';
 if (db) {
+  rosterRef = doc(db, 'meta', 'roster');
+  onSnapshot(rosterRef, snap => {
+    if (!snap.exists()) { roster = DEFAULT_MEMBERS; setDoc(rosterRef, { members: DEFAULT_MEMBERS }).catch(() => { }) }
+    else roster = snap.data().members || [];
+    render();
+  }, onErr);
   onSnapshot(metaRef, snap => {
     meta = snap.exists() ? snap.data() : {};
     const id = meta.cupId || null;
@@ -130,7 +142,7 @@ function vLeague() {
   if (!G().length) return '<p class="empty">아직 조 편성 전이에요.' + (isAdmin() && !ro() ? '<br>참가자 탭에서 조 개수를 고르면 추첨돼요.' : '') + '</p>';
   const left = leftCount();
   let h = '<label class="f" for="fMe">내 이름 (내 경기를 표시해요)</label><select id="fMe" class="t"><option value="">선택 안 함</option>' +
-    D.players.map(p => '<option value="' + esc(p.id) + '"' + (me === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' +
+    sortP(D.players).map(p => '<option value="' + esc(p.id) + '"' + (me === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' +
     '<p class="note">' + (left ? '남은 경기 ' + left + '개' : '조별리그가 모두 끝났어요') + (ro() ? '' : ' · 경기를 끝낸 사람이 직접 눌러서 기록을 넣어요') + '</p>';
   const order = G().map((g, gi) => gi).sort((x, y) => (G()[y].includes(me) ? 1 : 0) - (G()[x].includes(me) ? 1 : 0));
   h += order.map(gi => {
@@ -178,28 +190,38 @@ function vBracket() {
 }
 function vSetup() {
   if (!isAdmin() || ro()) {
-    return '<h2>참가자 ' + D.players.length + '명</h2><div class="card">' + (D.players.length ? D.players.map(p => '<div class="rk" style="grid-template-columns:minmax(0,1fr) auto"><span>' + esc(p.name) + '</span><span class="num">핸디 ' + (p.hc || '-') + '</span></div>').join('') : '<p class="empty">아직 참가자가 없어요</p>') + '</div>' +
+    return '<div class="gh"><h2 style="margin:12px 0">참가자 ' + D.players.length + '명</h2>' + sortBar() + '</div><div class="card">' + (D.players.length ? sortP(D.players).map(p => '<div class="rk" style="grid-template-columns:minmax(0,1fr) auto"><span>' + esc(p.name) + '</span><span class="num">핸디 ' + (p.hc || '-') + '</span></div>').join('') : '<p class="empty">아직 참가자가 없어요</p>') + '</div>' +
       (ro() ? '' : '<p class="note">참가자와 조 편성은 운영자만 바꿀 수 있어요.</p>');
   }
+  const members = roster || [];
+  const inCup = m => D.players.some(p => p.id === m.id || p.name === m.name) || justAdded.has(m.id);
   const n = D.players.length, s = sizes(n, D.gcount || 0), cnt = {}; s.forEach(x => cnt[x] = (cnt[x] || 0) + 1);
-  const desc = n < 3 ? '3명 이상 넣어 주세요' : n + '명 → ' + Object.keys(cnt).sort().map(k => k + '명 ' + cnt[k] + '개조').join(' / ');
+  const desc = n < 3 ? n + '명 (3명 이상 필요)' : n + '명 → ' + Object.keys(cnt).sort().map(k => k + '명 ' + cnt[k] + '개조').join(' / ');
   const gc = Math.max(G().length, s.length, 1);
-  let h = '<label class="f" for="fT">대회 이름</label><input class="t" id="fT" value="' + esc(D.title) + '" placeholder="예: 12월 정기대회">' +
-    '<label class="f" for="fD">날짜</label><input class="t" id="fD" type="date" value="' + esc(D.date) + '">' +
-    '<label class="f" for="fP">참가자 (한 줄에 한 명, 이름 뒤에 핸디)</label><textarea id="fP" placeholder="김민수 30&#10;이정훈 28">' + esc(D.players.map(p => p.name + (p.hc ? ' ' + p.hc : '')).join('\n')) + '</textarea>' +
-    '<p class="note">' + desc + '</p><div class="row"><button class="btn" data-act="savePlayers">참가자 저장</button></div>' +
-    '<h2>조 편성</h2><label class="f" for="fG">조 개수 (고르면 바로 무작위 추첨)</label><select id="fG" class="t">' +
+  let h = '<label class="f" for="fT">대회 이름</label><input class="t" id="fT" data-k="fT" value="' + esc(D.title) + '" placeholder="예: 12월 정기대회">' +
+    '<label class="f" for="fD">날짜</label><input class="t" id="fD" data-k="fD" type="date" value="' + esc(D.date) + '">' +
+    '<h2>참가자 선택</h2><p class="note">이번 대회에 나오는 사람만 체크하세요. 핸디 숫자는 눌러서 바로 고칠 수 있어요.</p>' +
+    '<div class="row" style="align-items:center;justify-content:space-between">' + sortBar() + '<span class="row" style="margin:0"><button class="btn sm" data-act="selAll">전체 선택</button><button class="btn sm" data-act="selNone">전체 해제</button></span></div>' +
+    '<div class="card">' + (members.length ? sortP(members).map(m => '<div class="prow"><label><input type="checkbox" class="pc" data-k="pc:' + esc(m.id) + '" data-id="' + esc(m.id) + '"' + (inCup(m) ? ' checked' : '') + '><span>' + esc(m.name) + '</span></label>' +
+      '<span class="phw">핸디 <input class="ph" type="number" inputmode="numeric" min="0" data-k="ph:' + esc(m.id) + '" data-id="' + esc(m.id) + '" value="' + (m.hc || 0) + '" aria-label="' + esc(m.name) + ' 핸디"></span></div>').join('') : '<p class="empty">회원 명단을 불러오는 중…</p>') + '</div>' +
+    '<p class="note" id="selCnt">체크한 사람 ' + members.filter(inCup).length + '명</p>' +
+    '<div class="row"><button class="btn pri" data-act="savePlayers">참가자 · 핸디 저장</button></div>' +
+    '<p class="note">저장된 참가자: ' + desc + '</p>' +
+    '<h2>조 편성</h2><label class="f" for="fG">조 개수 (고르면 체크한 사람으로 바로 무작위 추첨)</label><select id="fG" class="t">' +
     '<option value=""' + (G().length ? '' : ' selected') + '>조 개수를 고르세요</option><option value="0"' + (G().length && !D.gcount ? ' selected' : '') + '>자동 (3명씩, 남는 인원은 4명 조)</option>' +
     Array.from({ length: 7 }, (_, i) => i + 2).map(k => '<option value="' + k + '"' + (G().length && D.gcount === k ? ' selected' : '') + '>' + k + '개조</option>').join('') + '</select>' +
     (G().length ? '<div class="row"><button class="btn" data-act="redraw">같은 조 개수로 다시 추첨</button></div>' : '');
-  if (n) {
-    h += '<h2>직접 편성</h2><p class="note">추첨한 뒤에 몇 명만 옮길 때 써요.</p><div class="card">' + D.players.map(p => {
+  if (n && G().length) {
+    h += '<h2>직접 편성</h2><p class="note">추첨한 뒤에 몇 명만 옮길 때 써요.</p><div class="card">' + sortP(D.players).map(p => {
       const cur = G().findIndex(g => g.includes(p.id));
-      return '<div class="rk" style="grid-template-columns:minmax(0,1fr) 120px"><span>' + esc(p.name) + '</span><select class="t mg" data-id="' + esc(p.id) + '" aria-label="' + esc(p.name) + ' 조"><option value="-1">미배정</option>' +
+      return '<div class="rk" style="grid-template-columns:minmax(0,1fr) 120px"><span>' + esc(p.name) + '</span><select class="t mg" data-k="mg:' + esc(p.id) + '" data-id="' + esc(p.id) + '" aria-label="' + esc(p.name) + ' 조"><option value="-1">미배정</option>' +
         Array.from({ length: gc }, (_, i) => '<option value="' + i + '"' + (cur === i ? ' selected' : '') + '>' + GL(i) + '</option>').join('') + '</select></div>';
     }).join('') + '</div><div class="row"><button class="btn pri" data-act="manual">직접 편성 저장</button></div>';
   }
-  h += '<h2>새 대회</h2><p class="note">지금 대회는 지난 대회에 그대로 남아요. 참가자 명단은 복사해서 시작해요.</p><div class="row"><button class="btn warn" data-act="newCup">새 대회 만들기</button></div>';
+  h += '<h2>회원 관리</h2><p class="note">새 회원을 추가하면 위 명단에 체크된 상태로 들어가요.</p>' +
+    '<div class="row"><input class="t" id="fNew" data-k="fNew" placeholder="이름" style="flex:2 1 120px"><input class="t" id="fNewHc" data-k="fNewHc" type="number" inputmode="numeric" placeholder="핸디" style="flex:1 1 70px"><button class="btn" data-act="addMember">회원 추가</button></div>' +
+    '<div class="row"><select class="t" id="fDel" style="flex:2 1 160px"><option value="">삭제할 회원 선택</option>' + sortP(members).map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join('') + '</select><button class="btn warn" data-act="delMember">회원 삭제</button></div>' +
+    '<h2>새 대회</h2><p class="note">지금 대회는 지난 대회에 그대로 남아요. 참가자 체크는 지금 대회 그대로 시작해요.</p><div class="row"><button class="btn warn" data-act="newCup">새 대회 만들기</button></div>';
   return h;
 }
 function vPast() {
@@ -224,7 +246,7 @@ function vFirst() {
 function render() {
   D = pastData || S;
   const keep = {};
-  if (tab === 'setup') { ['fT', 'fD', 'fP'].forEach(id => { const el = $('#' + id); if (el && el.dataset.dirty) keep[id] = el.value }); document.querySelectorAll('.mg[data-dirty]').forEach(el => keep['mg:' + el.dataset.id] = el.value) }
+  if (tab === 'setup') document.querySelectorAll('#view [data-k][data-dirty]').forEach(el => { keep[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value });
   const adm = isAdmin();
   $('#mode').textContent = adm ? '운영자 켜짐' : '운영자'; $('#mode').classList.toggle('on', adm);
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + tab));
@@ -241,9 +263,10 @@ function render() {
   if (pastData && tab !== 'past') h = '<div class="banner"><span>지난 대회를 보는 중이에요</span><button class="btn" data-act="closePast">진행 중인 대회로</button></div>' + h;
   $('#view').innerHTML = h;
   for (const k in keep) {
-    if (k.startsWith('mg:')) { const el = document.querySelector('.mg[data-id="' + CSS.escape(k.slice(3)) + '"]'); if (el) { el.value = keep[k]; el.dataset.dirty = '1' } }
-    else { const el = $('#' + k); if (el) { el.value = keep[k]; el.dataset.dirty = '1' } }
+    const el = document.querySelector('#view [data-k="' + CSS.escape(k) + '"]');
+    if (el) { if (el.type === 'checkbox') el.checked = keep[k]; else el.value = keep[k]; el.dataset.dirty = '1' }
   }
+  if (tab === 'setup') cntSel();
 }
 
 /* ---------- 입력창 ---------- */
@@ -316,25 +339,51 @@ $('#sheet').addEventListener('click', async e => {
 
 /* ---------- 버튼 ---------- */
 function readForm() {
-  const old = Object.fromEntries(S.players.map(p => [p.name, p.id])); let mx = S.players.reduce((m, p) => Math.max(m, +String(p.id).slice(1) || 0), 0);
-  const seen = {};
-  const players = $('#fP').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
-    const t = l.split(/[\s,]+/); let hc = 0; if (t.length > 1 && /^\d+$/.test(t[t.length - 1])) hc = +t.pop(); return { name: t.join(' '), hc };
-  }).filter(p => p.name && !seen[p.name] && (seen[p.name] = 1)).map(p => ({ id: old[p.name] || 'p' + (++mx), ...p }));
+  const members = (roster || []).map(m => { const el = document.querySelector('.ph[data-id="' + CSS.escape(m.id) + '"]'); const hc = el && el.value !== '' ? Math.max(0, parseInt(el.value, 10) || 0) : (m.hc || 0); return { id: m.id, name: m.name, hc } });
+  const sel = new Set([...document.querySelectorAll('.pc:checked')].map(x => x.dataset.id));
+  const players = members.filter(m => sel.has(m.id));
   const ids = new Set(players.map(p => p.id));
   const groups = (S.groups || []).map(g => ({ m: (g.m || []).filter(id => ids.has(id)) })).filter(g => g.m.length);
-  return { title: $('#fT').value.trim(), date: $('#fD').value || today(), players, groups };
+  return { cup: { title: $('#fT').value.trim(), date: $('#fD').value || today(), players, groups }, members };
+}
+async function saveForm(f, extra, msg) {
+  try { await setDoc(rosterRef, { members: f.members }, { merge: true }) } catch (e) { toast('저장하지 못했어요: ' + (e.code || e.message)); return false }
+  const ok = await upd(Object.assign({}, f.cup, extra), msg);
+  if (ok) { justAdded.clear(); document.querySelectorAll('#view [data-dirty]').forEach(el => delete el.dataset.dirty) }
+  return ok;
 }
 function draw(gc) {
-  const u = readForm();
-  if (u.players.length < 3) { toast('참가자를 3명 이상 넣어 주세요'); return render() }
-  const go = async () => { u.gcount = gc; u.groups = formGroups(u.players, gc); u.L = {}; u.br = null; if (await upd(u, '조를 무작위로 추첨했어요')) { location.hash = 'league' } };
+  const f = readForm();
+  if (f.cup.players.length < 3) { toast('참가자를 3명 이상 체크해 주세요'); return render() }
+  const go = async () => { if (await saveForm(f, { gcount: gc, groups: formGroups(f.cup.players, gc), L: {}, br: null }, '조를 무작위로 추첨했어요')) location.hash = 'league' };
   if (Object.keys(S.L || {}).length || S.br) ask('조를 새로 뽑으면 입력한 경기 기록이 모두 지워져요. 진행할까요?', go); else go();
 }
+const cntSel = () => { const el = $('#selCnt'); if (el) el.textContent = '체크한 사람 ' + document.querySelectorAll('.pc:checked').length + '명' };
 const act = {
   openL(d) { if (!ro() && S) openSheet({ k: 'L', a: d.a, b: d.b }) },
   openB(d) { if (ro() || !S) return; const [a, b] = part(+d.r, +d.i); openSheet({ k: 'B', r: +d.r, i: +d.i, a, b }) },
-  savePlayers() { upd(readForm(), '참가자를 저장했어요') },
+  savePlayers() { saveForm(readForm(), {}, '참가자와 핸디를 저장했어요') },
+  sort(d) { LS.set('bt-sort', d.v); render() },
+  selAll() { document.querySelectorAll('.pc').forEach(c => { c.checked = true; c.dataset.dirty = '1' }); cntSel() },
+  selNone() { document.querySelectorAll('.pc').forEach(c => { c.checked = false; c.dataset.dirty = '1' }); cntSel() },
+  async addMember() {
+    const name = $('#fNew').value.trim(), hc = Math.max(0, parseInt($('#fNewHc').value, 10) || 0);
+    if (!name) return toast('이름을 넣어 주세요');
+    if ((roster || []).some(m => m.name === name)) return toast('이미 있는 이름이에요');
+    const mx = (roster || []).reduce((m, x) => Math.max(m, +String(x.id).slice(1) || 0), 0), id = 'm' + (mx + 1);
+    try {
+      await setDoc(rosterRef, { members: [...(roster || []), { id, name, hc }] }, { merge: true });
+      justAdded.add(id); ['fNew', 'fNewHc'].forEach(k => { const el = $('#' + k); if (el) { el.value = ''; delete el.dataset.dirty } });
+      toast(name + ' 님을 추가했어요. 참가자 저장을 눌러 주세요'); render();
+    } catch (e) { toast('추가하지 못했어요: ' + (e.code || e.message)) }
+  },
+  delMember() {
+    const id = $('#fDel').value; if (!id) return toast('삭제할 회원을 골라 주세요');
+    const m = (roster || []).find(x => x.id === id); if (!m) return;
+    ask(m.name + ' 님을 회원 명단에서 삭제할까요? 지난 대회 기록은 그대로 남아요.', async () => {
+      try { await setDoc(rosterRef, { members: roster.filter(x => x.id !== id) }, { merge: true }); justAdded.delete(id); toast('삭제했어요') } catch (e) { toast('삭제하지 못했어요: ' + (e.code || e.message)) }
+    });
+  },
   redraw() { draw(S.gcount || 0) },
   manual() {
     const n = Math.max(G().length, sizes(S.players.length, S.gcount || 0).length, 1), gs = Array.from({ length: n }, () => []); let un = 0;
@@ -406,11 +455,11 @@ function resultText() {
 }
 
 $('#view').addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && act[b.dataset.act]) act[b.dataset.act](b.dataset, b) });
-$('#view').addEventListener('input', e => { if (e.target.matches('#fT,#fD,#fP')) e.target.dataset.dirty = '1' });
+$('#view').addEventListener('input', e => { if (e.target.dataset.k) e.target.dataset.dirty = '1' });
 $('#view').addEventListener('change', e => {
   if (e.target.id === 'fMe') { me = e.target.value; LS.set('bt-me', me); render() }
   else if (e.target.id === 'fG') { if (e.target.value !== '') draw(+e.target.value) }
-  else if (e.target.classList.contains('mg')) e.target.dataset.dirty = '1';
+  else if (e.target.dataset.k) { e.target.dataset.dirty = '1'; if (e.target.classList.contains('pc')) cntSel() }
 });
 $('#mode').addEventListener('click', () => {
   if (!meta || !meta.pinHash) return;
