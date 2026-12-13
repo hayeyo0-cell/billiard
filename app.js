@@ -158,7 +158,6 @@ function vRank() {
   if (!G().length) return '<p class="empty">조 편성 후에 순위가 나와요.</p>';
   const { q, rest, wild } = qualify(), qs = new Set(q.map(s => s.id)), left = leftCount(), adm = isAdmin() && !ro();
   let h = (left ? '<p class="note">아직 ' + left + '경기가 남아 순위가 바뀔 수 있어요.</p>' : '') +
-    (adm ? '<div class="row"><button class="btn' + (D.size === 4 ? ' pri' : '') + '" data-act="size" data-v="4">4강</button><button class="btn' + (D.size === 8 ? ' pri' : '') + '" data-act="size" data-v="8">8강</button></div>' : '') +
     '<p class="note">' + D.size + '강 토너먼트 · 각 조 1위 진출' + (wild ? ', 나머지 ' + wild + '자리는 에버리지 순' : '') + '</p>';
   h += G().map((g, gi) => '<div class="card grp" data-g="' + (gi % 3) + '"><div class="gh"><b>' + GL(gi) + '</b><span>승패 · 에버리지</span></div>' + gStats(g).map((s, k) =>
     '<div class="rk' + (qs.has(s.id) ? ' q' : '') + '"><span class="n">' + (k + 1) + '</span><span>' + esc(P(s.id).name) + (qs.has(s.id) ? ' <span class="tag">진출</span>' : '') +
@@ -211,7 +210,9 @@ function vSetup() {
     '<h2>조 편성</h2><label class="f" for="fG">조 개수 (고르면 체크한 사람으로 바로 무작위 추첨)</label><select id="fG" class="t">' +
     '<option value=""' + (G().length ? '' : ' selected') + '>조 개수를 고르세요</option><option value="0"' + (G().length && !D.gcount ? ' selected' : '') + '>자동 (3명씩, 남는 인원은 4명 조)</option>' +
     Array.from({ length: 7 }, (_, i) => i + 2).map(k => '<option value="' + k + '"' + (G().length && D.gcount === k ? ' selected' : '') + '>' + k + '개조</option>').join('') + '</select>' +
-    (G().length ? '<div class="row"><button class="btn" data-act="redraw">같은 조 개수로 다시 추첨</button></div>' : '');
+    (G().length ? '<div class="row"><button class="btn" data-act="redraw">같은 조 개수로 다시 추첨</button></div>' : '') +
+    '<label class="f">토너먼트 (몇 강부터 할지)</label><div class="seg">' + [4, 8].map(v => '<button type="button" class="' + (D.size === v ? 'on' : '') + '" data-act="size" data-v="' + v + '">' + v + '강</button>').join('') + '</div>' +
+    '<p class="note">' + (() => { const gN = G().length || s.length, B = D.size || 8; if (n < B) return '참가자가 ' + B + '명보다 적어서 ' + B + '강은 할 수 없어요'; return gN >= B ? '조가 ' + gN + '개라 조 1위 중 에버리지 높은 ' + B + '명이 진출해요' : '조 1위 ' + gN + '명 + 에버리지 순 ' + (B - gN) + '명이 ' + B + '강에 진출해요' })() + '</p>';
   if (n && G().length) {
     h += '<h2>직접 편성</h2><p class="note">추첨한 뒤에 몇 명만 옮길 때 써요.</p><div class="card">' + sortP(D.players).map(p => {
       const cur = G().findIndex(g => g.includes(p.id));
@@ -413,7 +414,11 @@ const act = {
     const ne = gs.filter(g => g.length); if (ne.some(g => g.length < 2)) return toast('한 조에 2명 이상 있어야 해요');
     upd({ groups: ne.map(m => ({ m })) }, '직접 편성을 저장했어요').then(ok => { if (ok) location.hash = 'league' });
   },
-  size(d) { upd({ size: +d.v }) },
+  size(d) {
+    const v = +d.v; if (S.size === v) return;
+    if (S.br) ask('이미 추첨한 토너먼트 대진이 지워져요. ' + v + '강으로 바꿀까요?', () => upd({ size: v, br: null }, v + '강으로 바꿨어요'));
+    else upd({ size: v }, v + '강으로 정했어요');
+  },
   makeBr() {
     if (S.players.length < S.size) return toast('참가자가 ' + S.size + '명보다 적어요');
     const go = () => {

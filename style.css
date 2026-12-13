@@ -123,6 +123,7 @@ select.t{appearance:auto}
 .seg{display:inline-flex;border-radius:12px;overflow:hidden;background:rgba(255,255,255,.15);padding:3px;gap:3px}
 .seg button{min-height:36px;padding:0 14px;border:0;background:transparent;color:#e3eefa;font-size:14px;border-radius:9px}
 .seg button.on{background:#fff;color:var(--felt3);font-weight:700}
+label.f+.seg{margin-bottom:2px}
 
 /* 참가자 선택 */
 .prow{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px dashed var(--line);padding:3px 0}
