@@ -98,8 +98,9 @@ function gStats(g) {
 const leftCount = () => G().reduce((n, g) => n + pairs(g).filter(([a, b]) => !((D.L || {})[key(a, b)] || {}).w).length, 0);
 function qualify() {
   const firsts = [], rest = [];
-  G().forEach((g, gi) => gStats(g).forEach((s, k) => { s.g = gi; (k === 0 ? firsts : rest).push(s) }));
-  const byAvg = (x, y) => y.avg - x.avg; firsts.sort(byAvg); rest.sort(byAvg);
+  G().forEach((g, gi) => gStats(g).forEach((s, k) => { s.g = gi; s.k = k; (k === 0 ? firsts : rest).push(s) }));
+  // 조 1위는 에버리지 순, 나머지는 조 2위 먼저(에버리지 순) → 모자라면 조 3위 …
+  const byAvg = (x, y) => y.avg - x.avg; firsts.sort(byAvg); rest.sort((x, y) => x.k - y.k || y.avg - x.avg);
   const B = D.size || 8; let q;
   if (firsts.length >= B) q = firsts.slice(0, B);
   else q = [...firsts, ...rest.slice(0, B - firsts.length)];
@@ -158,15 +159,16 @@ function vRank() {
   if (!G().length) return '<p class="empty">조 편성 후에 순위가 나와요.</p>';
   const { q, rest, wild } = qualify(), qs = new Set(q.map(s => s.id)), left = leftCount(), adm = isAdmin() && !ro();
   let h = (left ? '<p class="note">아직 ' + left + '경기가 남아 순위가 바뀔 수 있어요.</p>' : '') +
-    '<p class="note">' + D.size + '강 토너먼트 · 각 조 1위 진출' + (wild ? ', 나머지 ' + wild + '자리는 에버리지 순' : '') + '</p>';
+    '<p class="note">' + D.size + '강 토너먼트 · 각 조 1위 진출' + (wild ? ', 나머지 ' + wild + '자리는 조 2위 중 에버리지 순' : '') + '</p>';
   h += G().map((g, gi) => '<div class="card grp" data-g="' + (gi % 3) + '"><div class="gh"><b>' + GL(gi) + '</b><span>승패 · 에버리지</span></div>' + gStats(g).map((s, k) =>
     '<div class="rk' + (qs.has(s.id) ? ' q' : '') + '"><span class="n">' + (k + 1) + '</span><span>' + esc(P(s.id).name) + (qs.has(s.id) ? ' <span class="tag">진출</span>' : '') +
     '<span class="inn">' + s.inn + '이닝 · ' + s.pts + '점 · 하이런 ' + s.hr + '</span></span><span class="num">' + s.w + '승 ' + (s.gp - s.w) + '패</span><span class="num">' + f3(s.avg) + '</span></div>').join('') + '</div>').join('');
   if (wild > 0) {
-    h += '<h2>에버리지 순위 (조 1위 제외)</h2><div class="card">';
-    rest.forEach((s, k) => {
+    h += '<h2>조 2위 에버리지 순위</h2><div class="card">';
+    const seconds = rest.filter(s => s.k === 1);
+    (seconds.length >= wild ? seconds : rest).forEach((s, k) => {
       if (k === wild) h += '<div class="cut"><span>진출 마감</span></div>';
-      h += '<div class="rk' + (k < wild ? ' q' : '') + '"><span class="n">' + (k + 1) + '</span><span>' + esc(P(s.id).name) + ' <span class="note">' + GL(s.g) + '</span></span><span class="num">' + s.inn + '이닝/' + s.pts + '점</span><span class="num">' + f3(s.avg) + '</span></div>';
+      h += '<div class="rk' + (k < wild ? ' q' : '') + '"><span class="n">' + (k + 1) + '</span><span>' + esc(P(s.id).name) + ' <span class="note">' + GL(s.g) + ' ' + (s.k + 1) + '위</span></span><span class="num">' + s.inn + '이닝/' + s.pts + '점</span><span class="num">' + f3(s.avg) + '</span></div>';
     });
     h += '</div>';
   }
@@ -212,7 +214,7 @@ function vSetup() {
     Array.from({ length: 7 }, (_, i) => i + 2).map(k => '<option value="' + k + '"' + (G().length && D.gcount === k ? ' selected' : '') + '>' + k + '개조</option>').join('') + '</select>' +
     (G().length ? '<div class="row"><button class="btn" data-act="redraw">같은 조 개수로 다시 추첨</button></div>' : '') +
     '<label class="f">토너먼트 (몇 강부터 할지)</label><div class="seg">' + [4, 8].map(v => '<button type="button" class="' + (D.size === v ? 'on' : '') + '" data-act="size" data-v="' + v + '">' + v + '강</button>').join('') + '</div>' +
-    '<p class="note">' + (() => { const gN = G().length || s.length, B = D.size || 8; if (n < B) return '참가자가 ' + B + '명보다 적어서 ' + B + '강은 할 수 없어요'; return gN >= B ? '조가 ' + gN + '개라 조 1위 중 에버리지 높은 ' + B + '명이 진출해요' : '조 1위 ' + gN + '명 + 에버리지 순 ' + (B - gN) + '명이 ' + B + '강에 진출해요' })() + '</p>';
+    '<p class="note">' + (() => { const gN = G().length || s.length, B = D.size || 8; if (n < B) return '참가자가 ' + B + '명보다 적어서 ' + B + '강은 할 수 없어요'; return gN >= B ? '조가 ' + gN + '개라 조 1위 중 에버리지 높은 ' + B + '명이 진출해요' : '조 1위 ' + gN + '명 + 조 2위 중 에버리지 높은 ' + (B - gN) + '명이 ' + B + '강에 진출해요' })() + '</p>';
   if (n && G().length) {
     h += '<h2>직접 편성</h2><p class="note">추첨한 뒤에 몇 명만 옮길 때 써요.</p><div class="card">' + sortP(D.players).map(p => {
       const cur = G().findIndex(g => g.includes(p.id));
@@ -251,10 +253,12 @@ function render() {
   const keep = {};
   if (tab === 'setup') document.querySelectorAll('#view [data-k][data-dirty]').forEach(el => { keep[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value });
   const adm = isAdmin();
-  $('#mode').textContent = adm ? '운영자 켜짐' : '운영자'; $('#mode').classList.toggle('on', adm);
+  $('#mode').textContent = adm ? '운영 중' : '운영자'; $('#mode').classList.toggle('on', adm);
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + tab));
   $('#ttl').textContent = CLUB;
-  $('#sub').textContent = D ? [D.title || '대회', D.date, (D.players || []).length + '명', pastData ? '지난 대회' : '실시간'].filter(Boolean).join(' · ') : (meta === undefined && !noConfig && !loadErr ? '불러오는 중…' : '');
+  const md = d => { const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(d || ''); return m ? (+m[1]) + '/' + (+m[2]) : (d || '') };
+  $('#sub').textContent = D ? [D.title || '대회', md(D.date), (D.players || []).length + '명'].filter(Boolean).join(' · ') : (meta === undefined && !noConfig && !loadErr ? '불러오는 중…' : '');
+  $('#sub').classList.toggle('live', !!D && !pastData); $('#sub').classList.toggle('old', !!pastData);
   let h;
   if (noConfig) h = '<div class="card"><h2 style="margin-top:0">Firebase 설정이 필요해요</h2><p class="note">index.html 아래쪽 FIREBASE_CONFIG에 Firebase 웹 앱 설정값을 넣어 주세요.</p></div>';
   else if (loadErr) h = '<div class="card"><h2 style="margin-top:0">불러오지 못했어요</h2><p class="note">오류: ' + esc(loadErr) + '</p><p class="note">Firestore 보안 규칙이 적용됐는지 확인해 주세요.</p></div>';
