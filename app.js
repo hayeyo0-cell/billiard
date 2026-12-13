@@ -6,6 +6,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LS = { get(k) { try { return localStorage.getItem(k) } catch (e) { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch (e) { } } };
 const pad = n => String(n).padStart(2, '0');
+const CLUB = 'PBA당구 동호회';
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) };
 const f3 = x => x.toFixed(3);
 const GL = i => String.fromCharCode(65 + i) + '조';
@@ -147,7 +148,7 @@ function vLeague() {
   const order = G().map((g, gi) => gi).sort((x, y) => (G()[y].includes(me) ? 1 : 0) - (G()[x].includes(me) ? 1 : 0));
   h += order.map(gi => {
     const g = G()[gi], mineG = g.includes(me);
-    return '<div class="card' + (mineG ? ' mine' : '') + '"><div class="gh"><b>' + GL(gi) + '</b><span>' + g.length + '명 · ' + pairs(g).length + '경기</span></div>' +
+    return '<div class="card grp' + (mineG ? ' mine' : '') + '" data-g="' + (gi % 3) + '"><div class="gh"><b>' + GL(gi) + '</b><span>' + g.length + '명 · ' + pairs(g).length + '경기</span></div>' +
       '<div class="chips">' + g.map(id => '<span class="chip' + (id === me ? ' me' : '') + '">' + esc(P(id).name) + (P(id).hc ? ' (' + P(id).hc + ')' : '') + '</span>').join('') + '</div>' +
       pairs(g).map(([a, b]) => mCard(a, b, (D.L || {})[key(a, b)], ro() ? '' : 'data-act="openL" data-a="' + esc(a) + '" data-b="' + esc(b) + '"', a === me || b === me)).join('') + '</div>';
   }).join('');
@@ -159,7 +160,7 @@ function vRank() {
   let h = (left ? '<p class="note">아직 ' + left + '경기가 남아 순위가 바뀔 수 있어요.</p>' : '') +
     (adm ? '<div class="row"><button class="btn' + (D.size === 4 ? ' pri' : '') + '" data-act="size" data-v="4">4강</button><button class="btn' + (D.size === 8 ? ' pri' : '') + '" data-act="size" data-v="8">8강</button></div>' : '') +
     '<p class="note">' + D.size + '강 토너먼트 · 각 조 1위 진출' + (wild ? ', 나머지 ' + wild + '자리는 에버리지 순' : '') + '</p>';
-  h += G().map((g, gi) => '<div class="card"><div class="gh"><b>' + GL(gi) + '</b><span>승패 · 에버리지</span></div>' + gStats(g).map((s, k) =>
+  h += G().map((g, gi) => '<div class="card grp" data-g="' + (gi % 3) + '"><div class="gh"><b>' + GL(gi) + '</b><span>승패 · 에버리지</span></div>' + gStats(g).map((s, k) =>
     '<div class="rk' + (qs.has(s.id) ? ' q' : '') + '"><span class="n">' + (k + 1) + '</span><span>' + esc(P(s.id).name) + (qs.has(s.id) ? ' <span class="tag">진출</span>' : '') +
     '<span class="inn">' + s.inn + '이닝 · ' + s.pts + '점 · 하이런 ' + s.hr + '</span></span><span class="num">' + s.w + '승 ' + (s.gp - s.w) + '패</span><span class="num">' + f3(s.avg) + '</span></div>').join('') + '</div>').join('');
   if (wild > 0) {
@@ -178,7 +179,7 @@ function vBracket() {
   const pd = podium(); let h = '';
   if (pd) h += '<div class="champ"><small>우승</small><b>' + nm(pd.c) + '</b><p>준우승 ' + nm(pd.ru) + (pd.th.length ? ' · 공동 3위 ' + pd.th.map(nm).join(', ') : '') + '</p></div>';
   RN().forEach((rn, r) => {
-    h += '<h2>' + rn + '</h2><div class="card">';
+    h += '<h2 class="rnd">' + rn + '</h2><div class="card">';
     for (let i = 0; i < D.br.size / 2 ** (r + 1); i++) {
       const [a, b] = part(r, i);
       h += mCard(a, b, (a && b) ? (D.br.res || {})[bkey(r, i)] : null, (a && b && !ro()) ? 'data-act="openB" data-r="' + r + '" data-i="' + i + '"' : '', a === me || b === me);
@@ -251,8 +252,8 @@ function render() {
   const adm = isAdmin();
   $('#mode').textContent = adm ? '운영자 켜짐' : '운영자'; $('#mode').classList.toggle('on', adm);
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + tab));
-  $('#ttl').textContent = D ? (D.title || '당구 대회') : '당구 대회';
-  $('#sub').textContent = D ? [D.date, (D.players || []).length + '명 참가', pastData ? '지난 대회' : '실시간'].filter(Boolean).join(' · ') : (meta === undefined && !noConfig && !loadErr ? '불러오는 중…' : '');
+  $('#ttl').textContent = CLUB;
+  $('#sub').textContent = D ? [D.title || '대회', D.date, (D.players || []).length + '명', pastData ? '지난 대회' : '실시간'].filter(Boolean).join(' · ') : (meta === undefined && !noConfig && !loadErr ? '불러오는 중…' : '');
   let h;
   if (noConfig) h = '<div class="card"><h2 style="margin-top:0">Firebase 설정이 필요해요</h2><p class="note">index.html 아래쪽 FIREBASE_CONFIG에 Firebase 웹 앱 설정값을 넣어 주세요.</p></div>';
   else if (loadErr) h = '<div class="card"><h2 style="margin-top:0">불러오지 못했어요</h2><p class="note">오류: ' + esc(loadErr) + '</p><p class="note">Firestore 보안 규칙이 적용됐는지 확인해 주세요.</p></div>';
@@ -459,7 +460,7 @@ const act = {
   }
 };
 function resultText() {
-  const L = ['[' + (D.title || '당구 대회') + '] ' + D.date], pd = podium();
+  const L = ['[' + CLUB + '] ' + (D.title || '대회') + ' ' + D.date], pd = podium();
   if (pd) { L.push('우승 ' + P(pd.c).name + ' / 준우승 ' + P(pd.ru).name); if (pd.th.length) L.push('공동 3위 ' + pd.th.map(id => P(id).name).join(', ')) }
   if (D.br) RN().forEach((rn, r) => {
     L.push(''); L.push('< ' + rn + ' >');
