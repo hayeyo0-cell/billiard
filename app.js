@@ -278,12 +278,13 @@ function feeCalc(cd = D, F = fee || {}, past = false) {
   const own = mem.filter(x => x.m && !x.carry);                       // 이 대회 날 직접 받은 돈
   const cin = Object.entries(F.cin || {}).map(([k, v]) => ({ k, ...v })).sort((a, b) => (a.at || 0) - (b.at || 0));
   const inCarry = sum(cin, x => x.amt || 0);
-  const inCash = sum(own.filter(x => x.m === 'cash'), x => x.amt) + sum(cin.filter(x => x.m === 'cash'), x => x.amt || 0);
-  const inBank = sum(own.filter(x => x.m === 'bank'), x => x.amt) + sum(cin.filter(x => x.m === 'bank'), x => x.amt || 0);
+  const oi = Object.entries(F.inc || {}).map(([id, e]) => ({ id, ...e })).sort((a, b) => (a.at || 0) - (b.at || 0)), inEtc = sum(oi, e => e.a || 0);
+  const inCash = sum(own.filter(x => x.m === 'cash'), x => x.amt) + sum(cin.filter(x => x.m === 'cash'), x => x.amt || 0) + sum(oi.filter(e => e.m !== 'bank'), e => e.a || 0);
+  const inBank = sum(own.filter(x => x.m === 'bank'), x => x.amt) + sum(cin.filter(x => x.m === 'bank'), x => x.amt || 0) + sum(oi.filter(e => e.m === 'bank'), e => e.a || 0);
   const unpaid = mem.filter(x => !x.m), ex = Object.entries(exp).map(([id, e]) => ({ id, ...e })).sort((a, b) => (a.at || 0) - (b.at || 0));
   const outCash = sum(ex.filter(e => e.m !== 'bank'), e => e.a || 0), outBank = sum(ex.filter(e => e.m === 'bank'), e => e.a || 0);
-  const inFine = sum(own, x => x.fn), inDues = inCash + inBank - inFine - inCarry;
-  return { base, fine, meal, mem, ex, cin, inCarry, inCash, inBank, inFine, inDues, unpaid, outCash, outBank };
+  const inFine = sum(own, x => x.fn), inDues = inCash + inBank - inFine - inCarry - inEtc;
+  return { base, fine, meal, mem, ex, oi, inEtc, cin, inCarry, inCash, inBank, inFine, inDues, unpaid, outCash, outBank };
 }
 /* 지난 대회 미납 (이월) */
 let carry = null;
@@ -329,7 +330,7 @@ function vFee() {
   const shown = sortP(c.mem).filter(x => filt === 'all' || !x.m);
   let h = '<div class="card ledger"><div class="gh"><b>정산</b><span>' + esc(D.title || '대회') + '</span></div>' +
     '<div class="lg3"><div><small>현금</small><b>' + won(c.inCash) + '</b></div><div><small>이체</small><b>' + won(c.inBank) + '</b></div><div class="tot"><small>총 수입</small><b>' + won(c.inCash + c.inBank) + '</b></div></div>' +
-    '<p class="lgline"><span>수입 내역</span><b>회비 ' + won(c.inDues) + ' · 벌금 ' + won(c.inFine) + (c.inCarry ? ' · 이월 ' + won(c.inCarry) : '') + '</b></p>' +
+    '<p class="lgline"><span>수입 내역</span><b>회비 ' + won(c.inDues) + ' · 벌금 ' + won(c.inFine) + (c.inCarry ? ' · 이월 ' + won(c.inCarry) : '') + (c.inEtc ? ' · 기타 ' + won(c.inEtc) : '') + '</b></p>' +
     '<p class="lgline"><span>미납 ' + c.unpaid.length + '명</span><b class="neg">' + won(c.unpaid.reduce((t, x) => t + x.due, 0)) + '</b></p>' +
     '<p class="lgline"><span>지출 (현금 ' + won(c.outCash) + ' · 이체 ' + won(c.outBank) + ')</span><b class="neg">−' + won(c.outCash + c.outBank) + '</b></p>' +
     '<div class="lg3 bal"><div><small>현금 잔액</small><b>' + won(c.inCash - c.outCash) + '</b></div><div><small>통장 잔액</small><b>' + won(c.inBank - c.outBank) + '</b></div><div class="tot"><small>총 잔액</small><b>' + won(c.inCash + c.inBank - c.outCash - c.outBank) + '</b></div></div></div>';
@@ -358,6 +359,8 @@ function vFee() {
       '<input class="t" id="aL" data-k="aL" placeholder="내용 (예: 11월 회비)"><input class="t" id="aA" data-k="aA" type="number" inputmode="numeric" placeholder="금액" value="30000"><button class="btn pri" data-act="arrAdd">미납 추가</button></div></details>';
     if (c.cin.length) h += '<h2>오늘 받은 이월 회비</h2><div class="card">' + c.cin.map(x => '<div class="xr"><span>' + esc(x.name) + ' <small class="note">' + esc(x.cup) + '</small> <span class="st ' + (x.m === 'bank' ? 'in' : 'out') + '">' + (x.m === 'bank' ? '이체' : '현금') + '</span></span><b>' + won(x.amt) + '</b><button type="button" class="xdel" data-act="carryUndo" data-k="' + esc(x.k) + '" aria-label="취소">✕</button></div>').join('') + '</div>';
   }
+  h += '<h2>기타 수입</h2><div class="card">' + (c.oi.length ? c.oi.map(e => '<div class="xr"><span>' + esc(e.t) + ' <span class="st ' + (e.m === 'bank' ? 'in' : 'out') + '">' + (e.m === 'bank' ? '이체' : '현금') + '</span></span><b>' + won(e.a) + '</b><button type="button" class="xdel" data-act="delInc" data-id="' + esc(e.id) + '" aria-label="삭제">✕</button></div>').join('') : '<p class="note" style="margin:0">찬조금 같은 수입이 있으면 넣어 주세요</p>') +
+    '<div class="xadd"><input class="t" id="iT" data-k="iT" placeholder="항목 (예: 찬조 - 홍길동)"><input class="t" id="iA" data-k="iA" type="number" inputmode="numeric" placeholder="금액"><select class="t" id="iM" data-k="iM"><option value="cash">현금</option><option value="bank">이체</option></select><button class="btn pri" data-act="addInc">수입 추가</button></div></div>';
   h += '<h2>지출</h2><div class="card">' + (c.ex.length ? c.ex.map(e => '<div class="xr"><span>' + esc(e.t) + ' <span class="st ' + (e.m === 'bank' ? 'in' : 'out') + '">' + (e.m === 'bank' ? '이체' : '현금') + '</span></span><b>' + won(e.a) + '</b><button type="button" class="xdel" data-act="delExp" data-id="' + esc(e.id) + '" aria-label="삭제">✕</button></div>').join('') : '<p class="note" style="margin:0">아직 지출이 없어요</p>') +
     '<div class="xadd"><input class="t" id="xT" data-k="xT" placeholder="항목 (예: 식사비, 당구장비)"><input class="t" id="xA" data-k="xA" type="number" inputmode="numeric" placeholder="금액"><select class="t" id="xM" data-k="xM"><option value="cash">현금</option><option value="bank">이체</option></select><button class="btn pri" data-act="addExp">지출 추가</button></div></div>';
   h += '<div class="row"><button class="btn pri" data-act="copyFee">카톡용 정산 복사</button></div><div id="copyFeeBox"></div>' +
@@ -367,7 +370,7 @@ function vFee() {
 function feeText() {
   const c = feeCalc(), inc = c.inCash + c.inBank, out = c.outCash + c.outBank;
   return ['[' + CLUB + '] ' + (D.title || '대회') + ' 정산',
-    '수입 ' + won(inc) + ' (회비 ' + won(c.inDues) + ' + 벌금 ' + won(c.inFine) + (c.inCarry ? ' + 이월 ' + won(c.inCarry) : '') + ')',
+    '수입 ' + won(inc) + ' (회비 ' + won(c.inDues) + ' + 벌금 ' + won(c.inFine) + (c.inCarry ? ' + 이월 ' + won(c.inCarry) : '') + (c.inEtc ? ' + 기타 ' + won(c.inEtc) : '') + ')',
     '지출 ' + won(out),
     '잔액 ' + won(inc - out)].join('\n');
 }
@@ -614,6 +617,13 @@ const act = {
     feeSet({ rows: { [d.id]: d.v ? { m: d.v, amt: x.due, fn: x.loss * feeCalc().fine } : { m: deleteField(), amt: deleteField(), fn: deleteField() } } }, d.v ? x.name + ' ' + won(x.due) + (d.v === 'cash' ? ' 현금' : ' 이체') + ' 받음' : x.name + ' 미납으로 바꿨어요');
   },
   meal(d) { const r = ((fee || {}).rows || {})[d.id] || {}; feeSet({ rows: { [d.id]: { nm: !r.nm } } }) },
+  addInc() {
+    const t = $('#iT').value.trim(), a = parseInt($('#iA').value, 10), m = $('#iM').value;
+    if (!t) return toast('수입 항목을 넣어 주세요'); if (!(a > 0)) return toast('금액을 넣어 주세요');
+    const id = 'i' + Date.now().toString(36);
+    feeSet({ inc: { [id]: { t, a, m, at: Date.now() } } }, '기타 수입을 추가했어요').then(ok => { if (ok) ['iT', 'iA'].forEach(k => { const el = $('#' + k); if (el) { el.value = ''; delete el.dataset.dirty } }) });
+  },
+  delInc(d) { const e = ((fee || {}).inc || {})[d.id]; if (!e) return; ask(e.t + ' ' + won(e.a) + ' 수입을 지울까요?', () => feeSet({ inc: { [d.id]: deleteField() } }, '지웠어요')) },
   addExp() {
     const t = $('#xT').value.trim(), a = parseInt($('#xA').value, 10), m = $('#xM').value;
     if (!t) return toast('지출 항목을 넣어 주세요'); if (!(a > 0)) return toast('금액을 넣어 주세요');

@@ -195,7 +195,7 @@ label.f+.seg{margin-bottom:2px}
 .xr b{font-family:var(--num);font-size:16px}
 .xdel{width:34px;height:34px;border-radius:50%;border:0;background:#f3efe6;color:var(--mute)}
 .xadd{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:8px;margin-top:12px}
-.xadd #xT{grid-column:1/-1}
+.xadd #xT,.xadd #iT{grid-column:1/-1}
 .xadd .btn{grid-column:1/-1}
 .fset summary{font-weight:700;cursor:pointer}
 .sg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
