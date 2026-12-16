@@ -368,11 +368,21 @@ function vFee() {
   return h;
 }
 function feeText() {
-  const c = feeCalc(), inc = c.inCash + c.inBank, out = c.outCash + c.outBank;
-  return ['[' + CLUB + '] ' + (D.title || '대회') + ' 정산',
-    '수입 ' + won(inc) + ' (회비 ' + won(c.inDues) + ' + 벌금 ' + won(c.inFine) + (c.inCarry ? ' + 이월 ' + won(c.inCarry) : '') + (c.inEtc ? ' + 기타 ' + won(c.inEtc) : '') + ')',
-    '지출 ' + won(out),
-    '잔액 ' + won(inc - out)].join('\n');
+  const c = feeCalc(), inc = c.inCash + c.inBank, out = c.outCash + c.outBank, L = [];
+  L.push('[' + CLUB + '] ' + (D.title || '대회') + ' 정산', '');
+  L.push('■ 수입 ' + won(inc));
+  L.push('- 회비 ' + won(c.inDues));
+  L.push('- 벌금 ' + won(c.inFine));
+  c.cin.forEach(x => L.push('- 이월 ' + x.name + ' (' + (x.cup || '지난 회비') + ') ' + won(x.amt)));
+  c.oi.forEach(e => L.push('- ' + e.t + ' ' + won(e.a) + ' (' + (e.m === 'bank' ? '이체' : '현금') + ')'));
+  L.push('', '■ 지출 ' + won(out));
+  if (!c.ex.length) L.push('- 없음');
+  c.ex.forEach(e => L.push('- ' + e.t + ' ' + won(e.a) + ' (' + (e.m === 'bank' ? '이체' : '현금') + ')'));
+  L.push('', '■ 잔액 ' + won(inc - out) + ' (현금 ' + won(c.inCash - c.outCash) + ' · 통장 ' + won(c.inBank - c.outBank) + ')');
+  if (c.unpaid.length) { L.push('', '■ 미납 ' + c.unpaid.length + '명 ' + won(c.unpaid.reduce((t, x) => t + x.due, 0))); sortP(c.unpaid).forEach(x => L.push('- ' + x.name + ' ' + won(x.due))) }
+  const cd = !pastData && carryDue();
+  if (cd && cd.length) { L.push('', '■ 지난 미납 ' + cd.length + '명 ' + won(cd.reduce((t, o) => t + o.total, 0))); sortP(cd).forEach(o => L.push('- ' + o.name + ' ' + won(o.total) + ' (' + o.items.map(i => i.title).join(', ') + ')')) }
+  return L.join('\n');
 }
 
 function render() {
