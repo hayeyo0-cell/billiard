@@ -333,7 +333,7 @@ function vFee() {
     '<p class="lgline"><span>수입 내역</span><b>회비 ' + won(c.inDues) + ' · 벌금 ' + won(c.inFine) + (c.inCarry ? ' · 이월 ' + won(c.inCarry) : '') + (c.inEtc ? ' · 기타 ' + won(c.inEtc) : '') + '</b></p>' +
     '<p class="lgline"><span>미납 ' + c.unpaid.length + '명</span><b class="neg">' + won(c.unpaid.reduce((t, x) => t + x.due, 0)) + '</b></p>' +
     '<p class="lgline"><span>지출 (현금 ' + won(c.outCash) + ' · 이체 ' + won(c.outBank) + ')</span><b class="neg">−' + won(c.outCash + c.outBank) + '</b></p>' +
-    '<div class="lg3 bal"><div><small>현금 잔액</small><b>' + won(c.inCash - c.outCash) + '</b></div><div><small>통장 잔액</small><b>' + won(c.inBank - c.outBank) + '</b></div><div class="tot"><small>총 잔액</small><b>' + won(c.inCash + c.inBank - c.outCash - c.outBank) + '</b></div></div></div>';
+    '<div class="lg3 bal"><div><small>현금</small><b>' + won(c.inCash - c.outCash) + '</b></div><div><small>이체</small><b>' + won(c.inBank - c.outBank) + '</b></div><div class="tot"><small>총 잔액</small><b>' + won(c.inCash + c.inBank - c.outCash - c.outBank) + '</b></div></div></div>';
   h += '<h2>회원별 회비</h2><p class="note">회비 ' + won(c.base) + ' + 조별리그 1패당 ' + won(c.fine) + ' · 참석자 중 식사 안 한 사람은 ' + won(c.meal) + ' 할인</p>' +
     '<div class="row" style="align-items:center;justify-content:space-between"><div class="seg">' + [['all', '전체 ' + c.mem.length], ['un', '미납 ' + c.unpaid.length]].map(([k, t]) => '<button type="button" class="' + (filt === k ? 'on' : '') + '" data-act="ffilt" data-v="' + k + '">' + t + '</button>').join('') + '</div>' + sortBar() + '</div>';
   h += '<div class="card">' + (shown.length ? shown.map(x => {
@@ -378,7 +378,7 @@ function feeText() {
   L.push('', '■ 지출 ' + won(out));
   if (!c.ex.length) L.push('- 없음');
   c.ex.forEach(e => L.push('- ' + e.t + ' ' + won(e.a) + ' (' + (e.m === 'bank' ? '이체' : '현금') + ')'));
-  L.push('', '■ 잔액 ' + won(inc - out) + ' (현금 ' + won(c.inCash - c.outCash) + ' · 통장 ' + won(c.inBank - c.outBank) + ')');
+  L.push('', '■ 잔액 ' + won(inc - out) + ' (현금 ' + won(c.inCash - c.outCash) + ' · 이체 ' + won(c.inBank - c.outBank) + ')');
   if (c.unpaid.length) { L.push('', '■ 미납 ' + c.unpaid.length + '명 ' + won(c.unpaid.reduce((t, x) => t + x.due, 0))); sortP(c.unpaid).forEach(x => L.push('- ' + x.name + ' ' + won(x.due))) }
   const cd = !pastData && carryDue();
   if (cd && cd.length) { L.push('', '■ 지난 미납 ' + cd.length + '명 ' + won(cd.reduce((t, o) => t + o.total, 0))); sortP(cd).forEach(o => L.push('- ' + o.name + ' ' + won(o.total) + ' (' + o.items.map(i => i.title).join(', ') + ')')) }
