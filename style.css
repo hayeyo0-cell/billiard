@@ -201,3 +201,13 @@ label.f+.seg{margin-bottom:2px}
 .sg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
 .sg3 label{font-size:12.5px;color:var(--mute)}
 .sg3 .t{margin-top:4px;padding:9px 8px}
+
+.ci{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:8px 0 4px;border-top:1px dotted var(--line)}
+.ci small{color:var(--mute);font-size:12px}
+.ci b{font-family:var(--num);font-size:16px;text-align:right}
+.ci .seg{grid-column:1/-1;justify-self:start}
+.cy{color:var(--felt2);font-weight:700}
+.cib{grid-column:1/-1;display:flex;align-items:center;gap:8px}
+.cib .seg{order:-1}
+.arradd summary{font-weight:700;cursor:pointer}
+.arradd .xadd #aM{grid-column:1/-1}

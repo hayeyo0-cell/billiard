@@ -1,6 +1,6 @@
 // 당구 동호회 대회 앱 — Firebase Firestore + GitHub Pages
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getFirestore, doc, onSnapshot, setDoc, updateDoc, runTransaction, collection, query, orderBy, limit, getDocs, deleteField, deleteDoc } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFirestore, doc, onSnapshot, setDoc, updateDoc, runTransaction, collection, query, orderBy, limit, getDocs, getDoc, deleteField, deleteDoc } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -254,28 +254,73 @@ const won = n => (Math.round(n) || 0).toLocaleString('ko-KR') + '원';
 function syncFee() {
   const id = db && isAdmin() ? (pastData ? pastId : cupId) : null;
   if (id === feeId) return;
-  if (unsubFee) unsubFee(); unsubFee = null; fee = null; feeId = id;
+  if (unsubFee) unsubFee(); unsubFee = null; fee = null; feeId = id; carry = null;
   if (id) unsubFee = onSnapshot(doc(db, 'fees', id), snap => { fee = snap.exists() ? snap.data() : {}; if (tab === 'fee') render() }, onErr);
 }
 const feeRef = () => doc(db, 'fees', feeId);
 async function feeSet(obj, msg) {
   try { await setDoc(feeRef(), obj, { merge: true }); if (msg) toast(msg); return true } catch (e) { toast('저장하지 못했어요: ' + (e.code || e.message)); return false }
 }
-function feeCalc() {
-  const F = fee || {}, base = F.base ?? 30000, fine = F.fine ?? 3000, meal = F.meal ?? 5000, rows = F.rows || {}, exp = F.exp || {};
-  const att = new Set(D.players.map(p => p.id)), loss = {};
+function feeCalc(cd = D, F = fee || {}, past = false) {
+  const base = F.base ?? 30000, fine = F.fine ?? 3000, meal = F.meal ?? 5000, rows = F.rows || {}, exp = F.exp || {};
+  const att = new Set(cd.players.map(p => p.id)), loss = {};
   G().forEach(g => gStats(g).forEach(st => loss[st.id] = st.gp - st.w));
-  const list = [...(roster || [])]; D.players.forEach(p => { if (!list.some(m => m.id === p.id)) list.push(p) });
+  let list = [...(roster || [])];
+  if (past) list = list.filter(m => !m.since || att.has(m.id) || (cd.createdAt || 0) >= m.since);   // 대회 뒤에 가입한 회원 제외
+  cd.players.forEach(p => { if (!list.some(m => m.id === p.id)) list.push(p) });
   const mem = list.map(m => {
     const r = rows[m.id] || {}, a = att.has(m.id), l = a ? (loss[m.id] || 0) : 0, nm = a && !!r.nm;
     const due = base + l * fine - (nm ? meal : 0);
-    return { id: m.id, name: m.name, hc: m.hc, att: a, loss: l, nm, due, m: r.m || '', amt: r.m ? (r.amt ?? due) : 0 };
+    const amt = r.m ? (r.amt ?? due) : 0, fn = r.m ? Math.min(amt, r.fn ?? l * fine) : 0;
+    return { id: m.id, name: m.name, hc: m.hc, att: a, loss: l, nm, due, m: r.m || '', amt, fn, carry: r.carry || '' };
   });
   const sum = (arr, f) => arr.reduce((t, x) => t + f(x), 0);
-  const inCash = sum(mem.filter(x => x.m === 'cash'), x => x.amt), inBank = sum(mem.filter(x => x.m === 'bank'), x => x.amt);
+  const own = mem.filter(x => x.m && !x.carry);                       // 이 대회 날 직접 받은 돈
+  const cin = Object.entries(F.cin || {}).map(([k, v]) => ({ k, ...v })).sort((a, b) => (a.at || 0) - (b.at || 0));
+  const inCarry = sum(cin, x => x.amt || 0);
+  const inCash = sum(own.filter(x => x.m === 'cash'), x => x.amt) + sum(cin.filter(x => x.m === 'cash'), x => x.amt || 0);
+  const inBank = sum(own.filter(x => x.m === 'bank'), x => x.amt) + sum(cin.filter(x => x.m === 'bank'), x => x.amt || 0);
   const unpaid = mem.filter(x => !x.m), ex = Object.entries(exp).map(([id, e]) => ({ id, ...e })).sort((a, b) => (a.at || 0) - (b.at || 0));
   const outCash = sum(ex.filter(e => e.m !== 'bank'), e => e.a || 0), outBank = sum(ex.filter(e => e.m === 'bank'), e => e.a || 0);
-  return { base, fine, meal, mem, ex, inCash, inBank, unpaid, outCash, outBank };
+  const inFine = sum(own, x => x.fn), inDues = inCash + inBank - inFine - inCarry;
+  return { base, fine, meal, mem, ex, cin, inCarry, inCash, inBank, inFine, inDues, unpaid, outCash, outBank };
+}
+/* 지난 대회 미납 (이월) */
+let carry = null;
+async function loadCarry() {
+  carry = { loading: true };
+  try {
+    const [cs, fs, ar] = await Promise.all([getDocs(query(collection(db, 'cups'), orderBy('date', 'desc'), limit(24))), getDocs(collection(db, 'fees')), getDoc(doc(db, 'meta', 'arrears'))]);
+    const fm = {}; fs.docs.forEach(d => fm[d.id] = d.data());
+    carry = { list: cs.docs.filter(d => d.id !== cupId && fm[d.id]).map(d => ({ id: d.id, data: d.data(), fee: fm[d.id] })), arr: (ar.exists() && ar.data().items) || {} };
+  } catch (e) { carry = { list: [], arr: {}, err: 1 } }
+  if (tab === 'fee') render();
+}
+function carryDue() {
+  if (!carry || !carry.list) return null;
+  const out = {}, saved = D;
+  try {
+    for (const c of carry.list) {
+      D = c.data; const k = feeCalc(c.data, c.fee, true);
+      k.mem.filter(x => !x.m).forEach(x => (out[x.id] = out[x.id] || { id: x.id, name: x.name, hc: x.hc, items: [] }).items.push({ cupId: c.id, title: c.data.title || '대회', date: c.data.date, due: x.due, fn: x.loss * k.fine }));
+    }
+  } finally { D = saved }
+  Object.entries(carry.arr || {}).forEach(([aid, a]) => { if (a && !a.paid) (out[a.mid] = out[a.mid] || { id: a.mid, name: a.name, hc: ((roster || []).find(m => m.id === a.mid) || {}).hc || 0, items: [] }).items.push({ cupId: 'A' + aid, arr: aid, title: a.label || '앱 이전 미납', date: '', due: a.amt || 0, fn: 0 }) });
+  return Object.values(out).map(o => { o.items.sort((a, b) => (a.arr ? '0' : '1' + a.date).localeCompare(b.arr ? '0' : '1' + b.date)); o.total = o.items.reduce((t, i) => t + i.due, 0); return o });
+}
+async function payCarry(mid, cupIds, m) {
+  const p = (carryDue() || []).find(o => o.id === mid); if (!p) return;
+  const items = p.items.filter(i => cupIds.includes(i.cupId)); if (!items.length) return;
+  try {
+    for (const it of items) {
+      const row = { m, amt: it.due, fn: it.fn, carry: cupId };
+      if (it.arr) { await setDoc(doc(db, 'meta', 'arrears'), { items: { [it.arr]: { paid: { m, cup: cupId, at: Date.now() } } } }, { merge: true }); carry.arr[it.arr].paid = { m, cup: cupId } }
+      else await setDoc(doc(db, 'fees', it.cupId), { rows: { [mid]: row } }, { merge: true });
+      await setDoc(feeRef(), { cin: { [it.cupId + '_' + mid]: { mid, name: p.name, cup: it.title, date: it.date, amt: it.due, fn: it.fn, m, at: Date.now(), ...(it.arr ? { arr: it.arr } : {}) } } }, { merge: true });
+      const c = carry.list.find(x => x.id === it.cupId); if (c) { c.fee.rows = c.fee.rows || {}; c.fee.rows[mid] = row }
+    }
+    toast(p.name + ' 이월 ' + won(items.reduce((t, i) => t + i.due, 0)) + (m === 'cash' ? ' 현금' : ' 이체') + ' 받음'); render();
+  } catch (e) { toast('저장하지 못했어요: ' + (e.code || e.message)) }
 }
 function vFee() {
   if (!isAdmin()) return '<p class="empty">회비 관리는 운영자만 볼 수 있어요.</p>';
@@ -284,6 +329,7 @@ function vFee() {
   const shown = sortP(c.mem).filter(x => filt === 'all' || !x.m);
   let h = '<div class="card ledger"><div class="gh"><b>정산</b><span>' + esc(D.title || '대회') + '</span></div>' +
     '<div class="lg3"><div><small>현금</small><b>' + won(c.inCash) + '</b></div><div><small>이체</small><b>' + won(c.inBank) + '</b></div><div class="tot"><small>총 수입</small><b>' + won(c.inCash + c.inBank) + '</b></div></div>' +
+    '<p class="lgline"><span>수입 내역</span><b>회비 ' + won(c.inDues) + ' · 벌금 ' + won(c.inFine) + (c.inCarry ? ' · 이월 ' + won(c.inCarry) : '') + '</b></p>' +
     '<p class="lgline"><span>미납 ' + c.unpaid.length + '명</span><b class="neg">' + won(c.unpaid.reduce((t, x) => t + x.due, 0)) + '</b></p>' +
     '<p class="lgline"><span>지출 (현금 ' + won(c.outCash) + ' · 이체 ' + won(c.outBank) + ')</span><b class="neg">−' + won(c.outCash + c.outBank) + '</b></p>' +
     '<div class="lg3 bal"><div><small>현금 잔액</small><b>' + won(c.inCash - c.outCash) + '</b></div><div><small>통장 잔액</small><b>' + won(c.inBank - c.outBank) + '</b></div><div class="tot"><small>총 잔액</small><b>' + won(c.inCash + c.inBank - c.outCash - c.outBank) + '</b></div></div></div>';
@@ -291,12 +337,27 @@ function vFee() {
     '<div class="row" style="align-items:center;justify-content:space-between"><div class="seg">' + [['all', '전체 ' + c.mem.length], ['un', '미납 ' + c.unpaid.length]].map(([k, t]) => '<button type="button" class="' + (filt === k ? 'on' : '') + '" data-act="ffilt" data-v="' + k + '">' + t + '</button>').join('') + '</div>' + sortBar() + '</div>';
   h += '<div class="card">' + (shown.length ? shown.map(x => {
     const parts = [won(c.base)]; if (x.loss) parts.push('벌금 ' + x.loss + '패 ' + won(x.loss * c.fine)); if (x.nm) parts.push('식비 −' + won(c.meal));
-    const diff = x.m && x.amt !== x.due;
+    const diff = x.m && !x.carry && x.amt !== x.due;
+
     return '<div class="fr"><div class="fh"><span class="fn">' + esc(x.name) + (x.m ? '' : ' <span class="st un">미납</span>') + '</span><b class="fd' + (x.m ? ' paid' : '') + '">' + won(x.due) + '</b></div>' +
-      '<div class="fx">' + parts.join(' + ').replace('+ 식비 −', '− 식비 ') + (diff ? ' · <span class="neg">받은 금액 ' + won(x.amt) + ' (다시 눌러 갱신)</span>' : '') + '</div>' +
+      '<div class="fx">' + parts.join(' + ').replace('+ 식비 −', '− 식비 ') + (diff ? ' · <span class="neg">받은 금액 ' + won(x.amt) + ' (다시 눌러 갱신)</span>' : '')  + (x.carry ? ' · <b class="cy">다음 대회에서 이월로 받음</b>' : '') + '</div>' +
       '<div class="fc"><div class="seg pay">' + [['', '미납'], ['cash', '현금'], ['bank', '이체']].map(([k, t]) => '<button type="button" class="' + (x.m === k ? 'on ' + (k || 'none') : '') + '" data-act="pay" data-id="' + esc(x.id) + '" data-v="' + k + '">' + t + '</button>').join('') + '</div>' +
       (x.att ? '<button type="button" class="meal' + (x.nm ? ' on' : '') + '" data-act="meal" data-id="' + esc(x.id) + '">' + (x.nm ? '식사 안 함 ✓' : '식사 안 함') + '</button>' : '') + '</div></div>';
   }).join('') : '<p class="empty">해당하는 회원이 없어요</p>') + '</div>';
+  if (!pastData) {
+    const cd = carryDue();
+    h += '<h2>지난 대회 미납</h2><p class="note">지난 대회에 못 낸 회비를 오늘 받으면 여기서 눌러요. 지난 대회는 납부 완료로 바뀌고, 돈은 오늘 수입(이월)에 들어가요.</p><div class="card">';
+    if (!cd) { if (!carry) loadCarry(); h += '<p class="empty">불러오는 중…</p>' }
+    else if (!cd.length) h += '<p class="note" style="margin:0">지난 대회 미납자가 없어요</p>';
+    else h += sortP(cd).map(o => '<div class="fr"><div class="fh"><span class="fn">' + esc(o.name) + ' <span class="st un">미납 ' + o.items.length + '회</span></span><b class="fd">' + won(o.total) + '</b></div>' +
+      o.items.map(it => '<div class="ci"><span>' + esc(it.title) + ' <small>' + esc(it.date || '직접 입력') + '</small></span><b>' + won(it.due) + '</b><div class="cib">' + (it.arr ? '<button type="button" class="xdel" data-act="arrDel" data-id="' + esc(it.arr) + '" aria-label="삭제">✕</button>' : '') + '<div class="seg pay"><button type="button" data-act="carryPay" data-mid="' + esc(o.id) + '" data-cup="' + esc(it.cupId) + '" data-v="cash">현금</button><button type="button" data-act="carryPay" data-mid="' + esc(o.id) + '" data-cup="' + esc(it.cupId) + '" data-v="bank">이체</button></div></div></div>').join('') +
+      (o.items.length > 1 ? '<div class="fc" style="margin-top:8px"><button class="btn sm" data-act="carryAll" data-mid="' + esc(o.id) + '" data-v="cash">전부 현금으로 받기</button><button class="btn sm" data-act="carryAll" data-mid="' + esc(o.id) + '" data-v="bank">전부 이체로 받기</button></div>' : '') + '</div>').join('');
+    h += '</div>';
+    h += '<details class="card arradd"><summary>앱 쓰기 전 미납 직접 넣기</summary><p class="note">앱을 쓰기 전에 밀린 회비를 회원별로 넣어 두면, 위 목록에 같이 나와서 받을 수 있어요.</p>' +
+      '<div class="xadd"><select class="t" id="aM" data-k="aM"><option value="">회원 선택</option>' + sortP(roster || []).map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join('') + '</select>' +
+      '<input class="t" id="aL" data-k="aL" placeholder="내용 (예: 11월 회비)"><input class="t" id="aA" data-k="aA" type="number" inputmode="numeric" placeholder="금액" value="30000"><button class="btn pri" data-act="arrAdd">미납 추가</button></div></details>';
+    if (c.cin.length) h += '<h2>오늘 받은 이월 회비</h2><div class="card">' + c.cin.map(x => '<div class="xr"><span>' + esc(x.name) + ' <small class="note">' + esc(x.cup) + '</small> <span class="st ' + (x.m === 'bank' ? 'in' : 'out') + '">' + (x.m === 'bank' ? '이체' : '현금') + '</span></span><b>' + won(x.amt) + '</b><button type="button" class="xdel" data-act="carryUndo" data-k="' + esc(x.k) + '" aria-label="취소">✕</button></div>').join('') + '</div>';
+  }
   h += '<h2>지출</h2><div class="card">' + (c.ex.length ? c.ex.map(e => '<div class="xr"><span>' + esc(e.t) + ' <span class="st ' + (e.m === 'bank' ? 'in' : 'out') + '">' + (e.m === 'bank' ? '이체' : '현금') + '</span></span><b>' + won(e.a) + '</b><button type="button" class="xdel" data-act="delExp" data-id="' + esc(e.id) + '" aria-label="삭제">✕</button></div>').join('') : '<p class="note" style="margin:0">아직 지출이 없어요</p>') +
     '<div class="xadd"><input class="t" id="xT" data-k="xT" placeholder="항목 (예: 식사비, 당구장비)"><input class="t" id="xA" data-k="xA" type="number" inputmode="numeric" placeholder="금액"><select class="t" id="xM" data-k="xM"><option value="cash">현금</option><option value="bank">이체</option></select><button class="btn pri" data-act="addExp">지출 추가</button></div></div>';
   h += '<div class="row"><button class="btn pri" data-act="copyFee">카톡용 정산 복사</button></div><div id="copyFeeBox"></div>' +
@@ -304,13 +365,11 @@ function vFee() {
   return h;
 }
 function feeText() {
-  const c = feeCalc(), L = ['[' + CLUB + '] ' + (D.title || '대회') + ' 정산'];
-  L.push('수입: 현금 ' + won(c.inCash) + ' / 이체 ' + won(c.inBank) + ' / 합계 ' + won(c.inCash + c.inBank));
-  L.push('지출: 현금 ' + won(c.outCash) + ' / 이체 ' + won(c.outBank) + ' / 합계 ' + won(c.outCash + c.outBank));
-  c.ex.forEach(e => L.push(' - ' + e.t + ' ' + won(e.a) + ' (' + (e.m === 'bank' ? '이체' : '현금') + ')'));
-  L.push('잔액: 현금 ' + won(c.inCash - c.outCash) + ' / 통장 ' + won(c.inBank - c.outBank) + ' / 총 ' + won(c.inCash + c.inBank - c.outCash - c.outBank));
-  if (c.unpaid.length) L.push('미납: ' + sortP(c.unpaid).map(x => x.name + ' ' + won(x.due)).join(', '));
-  return L.join('\n');
+  const c = feeCalc(), inc = c.inCash + c.inBank, out = c.outCash + c.outBank;
+  return ['[' + CLUB + '] ' + (D.title || '대회') + ' 정산',
+    '수입 ' + won(inc) + ' (회비 ' + won(c.inDues) + ' + 벌금 ' + won(c.inFine) + (c.inCarry ? ' + 이월 ' + won(c.inCarry) : '') + ')',
+    '지출 ' + won(out),
+    '잔액 ' + won(inc - out)].join('\n');
 }
 
 function render() {
@@ -466,7 +525,7 @@ const act = {
     if ((roster || []).some(m => m.name === name)) return toast('이미 있는 이름이에요');
     const mx = (roster || []).reduce((m, x) => Math.max(m, +String(x.id).slice(1) || 0), 0), id = 'm' + (mx + 1);
     try {
-      await setDoc(rosterRef, { members: [...(roster || []), { id, name, hc }] }, { merge: true });
+      await setDoc(rosterRef, { members: [...(roster || []), { id, name, hc, since: Date.now() }] }, { merge: true });
       justAdded.add(id); ['fNew', 'fNewHc'].forEach(k => { const el = $('#' + k); if (el) { el.value = ''; delete el.dataset.dirty } });
       toast(name + ' 님을 추가했어요. 참가자 저장을 눌러 주세요'); render();
     } catch (e) { toast('추가하지 못했어요: ' + (e.code || e.message)) }
@@ -518,10 +577,41 @@ const act = {
   },
   openPast(d) { const c = pastList[+d.i]; pastData = c.id === cupId ? null : c.data; pastId = pastData ? c.id : null; location.hash = 'rank'; render() },
   closePast() { pastData = null; pastId = null; render() },
+  async arrAdd() {
+    const mid = $('#aM').value, m = (roster || []).find(x => x.id === mid), label = $('#aL').value.trim() || '앱 이전 미납', amt = parseInt($('#aA').value, 10);
+    if (!m) return toast('회원을 골라 주세요'); if (!(amt > 0)) return toast('금액을 넣어 주세요');
+    const id = 'a' + Date.now().toString(36);
+    try {
+      await setDoc(doc(db, 'meta', 'arrears'), { items: { [id]: { mid, name: m.name, label, amt, at: Date.now() } } }, { merge: true });
+      if (carry && carry.arr) carry.arr[id] = { mid, name: m.name, label, amt };
+      ['aL'].forEach(k => { const el = $('#' + k); if (el) { el.value = ''; delete el.dataset.dirty } });
+      toast(m.name + ' 님 미납 ' + won(amt) + ' 추가했어요'); render();
+    } catch (e) { toast('추가하지 못했어요: ' + (e.code || e.message)) }
+  },
+  arrDel(d) {
+    const a = carry && carry.arr && carry.arr[d.id]; if (!a) return;
+    ask(a.name + ' 님 "' + (a.label || '앱 이전 미납') + '" ' + won(a.amt) + ' 미납 기록을 지울까요?', async () => {
+      try { await setDoc(doc(db, 'meta', 'arrears'), { items: { [d.id]: deleteField() } }, { merge: true }); delete carry.arr[d.id]; toast('지웠어요'); render() } catch (e) { toast('지우지 못했어요: ' + (e.code || e.message)) }
+    });
+  },
+  carryPay(d) { payCarry(d.mid, [d.cup], d.v) },
+  carryAll(d) { const p = (carryDue() || []).find(o => o.id === d.mid); if (p) ask(p.name + ' 님 미납 ' + p.items.length + '회 ' + won(p.total) + '을 ' + (d.v === 'cash' ? '현금' : '이체') + '으로 받을까요?', () => payCarry(d.mid, p.items.map(i => i.cupId), d.v)) },
+  carryUndo(d) {
+    const x = ((fee || {}).cin || {})[d.k]; if (!x) return;
+    const pc = d.k.slice(0, d.k.length - x.mid.length - 1);
+    ask(x.name + ' 님 이월 회비 ' + won(x.amt) + ' 받은 것을 취소할까요? 다시 미납이 돼요.', async () => {
+      try {
+        if (x.arr) await setDoc(doc(db, 'meta', 'arrears'), { items: { [x.arr]: { paid: deleteField() } } }, { merge: true });
+        else await setDoc(doc(db, 'fees', pc), { rows: { [x.mid]: { m: deleteField(), amt: deleteField(), fn: deleteField(), carry: deleteField() } } }, { merge: true });
+        await setDoc(feeRef(), { cin: { [d.k]: deleteField() } }, { merge: true });
+        carry = null; toast('취소했어요');
+      } catch (e) { toast('취소하지 못했어요: ' + (e.code || e.message)) }
+    });
+  },
   ffilt(d) { LS.set('bt-ff', d.v); render() },
   pay(d) {
     const x = feeCalc().mem.find(m => m.id === d.id); if (!x) return;
-    feeSet({ rows: { [d.id]: d.v ? { m: d.v, amt: x.due } : { m: deleteField(), amt: deleteField() } } }, d.v ? x.name + ' ' + won(x.due) + (d.v === 'cash' ? ' 현금' : ' 이체') + ' 받음' : x.name + ' 미납으로 바꿨어요');
+    feeSet({ rows: { [d.id]: d.v ? { m: d.v, amt: x.due, fn: x.loss * feeCalc().fine } : { m: deleteField(), amt: deleteField(), fn: deleteField() } } }, d.v ? x.name + ' ' + won(x.due) + (d.v === 'cash' ? ' 현금' : ' 이체') + ' 받음' : x.name + ' 미납으로 바꿨어요');
   },
   meal(d) { const r = ((fee || {}).rows || {})[d.id] || {}; feeSet({ rows: { [d.id]: { nm: !r.nm } } }) },
   addExp() {
